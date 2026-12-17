@@ -3,41 +3,110 @@ local M = FF.Market
 local UI = { requested = {} }
 FF.UI = UI
 
--- Original merchant theme, using a generated TGA header and native item icons.
+-- Original illustrated merchant theme extracted from the approved design.
+-- Every label/value is a real widget; none of the reference's mock data is baked in.
 local C = {
-    root = {0.037, 0.051, 0.045, 1},
-    surface = {0.075, 0.105, 0.090, 1},
-    field = {0.052, 0.075, 0.062, 1},
-    line = {0.25, 0.30, 0.22, 1},
-    row = {0.061, 0.084, 0.071, 1},
-    rowAlt = {0.085, 0.111, 0.093, 1},
-    hover = {0.39, 0.31, 0.15, 0.45},
-    gold = {0.82, 0.65, 0.32, 1},
-    goldBright = {1, 0.86, 0.56, 1},
-    muted = {0.69, 0.76, 0.69, 1},
-    text = {0.94, 0.95, 0.89, 1},
-    green = {0.53, 0.95, 0.65, 1},
-    ink = {0.10, 0.09, 0.05, 1},
+    root = {0.032, 0.051, 0.045, 1},
+    surface = {0.066, 0.090, 0.076, 1},
+    field = {0.045, 0.065, 0.055, 1},
+    line = {0.29, 0.30, 0.22, 1},
+    row = {0.057, 0.077, 0.066, 1},
+    rowAlt = {0.069, 0.090, 0.075, 1},
+    hover = {0.70, 0.51, 0.17, 0.20},
+    gold = {0.87, 0.68, 0.32, 1},
+    goldBright = {1, 0.88, 0.59, 1},
+    muted = {0.75, 0.77, 0.70, 1},
+    text = {0.98, 0.96, 0.88, 1},
+    green = {0.51, 0.96, 0.42, 1},
+    ink = {0.10, 0.075, 0.025, 1},
     disabled = {0.12, 0.15, 0.13, 1},
 }
 local unpack = unpack or table.unpack
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE="Interface\\Buttons\\WHITE8X8"
+local ART="Interface\\AddOns\\ForeverFlip\\Art\\Theme\\"
 local function money(copper)
-    if copper == nil then return "-" end
+    if copper==nil then return "-" end
     return M.MoneyInput(copper)
 end
 
-local function surface(frame, fill, border)
-    frame:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-    frame:SetBackdropColor(unpack(fill))
-    frame:SetBackdropBorderColor(unpack(border or C.line))
+-- Nine-slice textures preserve the reference's bevels and rounded corners
+-- regardless of how wide a button/card is. All assets use a 16 px border
+-- in a 128 px texture and keep their original aspect at the corners.
+local function skin(frame,style,corner,tint)
+    corner=math.min(corner or 11,frame:GetWidth()/2,frame:GetHeight()/2)
+    if not frame.ffSkin then
+        local pieces={}
+        local cuts={0,0.125,0.875,1}
+        for y=1,3 do
+            for x=1,3 do
+                local t=frame:CreateTexture(nil,"BACKGROUND",nil,2)
+                t.ffUV={cuts[x],cuts[x+1],cuts[y],cuts[y+1]}
+                local top=y==1; local bottom=y==3
+                if x==1 then
+                    t:SetWidth(corner)
+                    if top then t:SetHeight(corner); t:SetPoint("TOPLEFT",frame,"TOPLEFT",0,0)
+                    elseif bottom then t:SetHeight(corner); t:SetPoint("BOTTOMLEFT",frame,"BOTTOMLEFT",0,0)
+                    else t:SetPoint("TOPLEFT",frame,"TOPLEFT",0,-corner); t:SetPoint("BOTTOMLEFT",frame,"BOTTOMLEFT",0,corner) end
+                elseif x==3 then
+                    t:SetWidth(corner)
+                    if top then t:SetHeight(corner); t:SetPoint("TOPRIGHT",frame,"TOPRIGHT",0,0)
+                    elseif bottom then t:SetHeight(corner); t:SetPoint("BOTTOMRIGHT",frame,"BOTTOMRIGHT",0,0)
+                    else t:SetPoint("TOPRIGHT",frame,"TOPRIGHT",0,-corner); t:SetPoint("BOTTOMRIGHT",frame,"BOTTOMRIGHT",0,corner) end
+                else
+                    if top then
+                        t:SetHeight(corner); t:SetPoint("TOPLEFT",frame,"TOPLEFT",corner,0); t:SetPoint("TOPRIGHT",frame,"TOPRIGHT",-corner,0)
+                    elseif bottom then
+                        t:SetHeight(corner); t:SetPoint("BOTTOMLEFT",frame,"BOTTOMLEFT",corner,0); t:SetPoint("BOTTOMRIGHT",frame,"BOTTOMRIGHT",-corner,0)
+                    else
+                        t:SetPoint("TOPLEFT",frame,"TOPLEFT",corner,-corner); t:SetPoint("BOTTOMRIGHT",frame,"BOTTOMRIGHT",-corner,corner)
+                    end
+                end
+                pieces[#pieces+1]=t
+            end
+        end
+        frame.ffSkin=pieces
+    end
+    if frame.ffSkinStyle~=style then
+        for _,t in ipairs(frame.ffSkin) do
+            t:SetTexture(ART..style)
+            t:SetTexCoord(unpack(t.ffUV))
+        end
+        frame.ffSkinStyle=style
+    end
+    tint=tint or 1
+    for _,t in ipairs(frame.ffSkin) do
+        if t.SetVertexColor then t:SetVertexColor(tint,tint,tint,1) end
+        t:Show()
+    end
+end
+local function skinVisible(frame,shown)
+    for _,t in ipairs(frame.ffSkin or {}) do if shown then t:Show() else t:Hide() end end
+end
+local function divider(parent,x,y,w)
+    local t=parent:CreateTexture(nil,"ARTWORK")
+    t:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y); t:SetSize(w,1)
+    t:SetColorTexture(0.55,0.43,0.21,0.76)
+    return t
+end
+local function artwork(parent,name,x,y,w,h,layer)
+    local t=parent:CreateTexture(nil,layer or "ARTWORK")
+    t:SetSize(w,h); t:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y);t:SetTexture(ART..name)
+    return t
 end
 
-local function panel(parent, x, y, w, h, fill, border)
-    local p = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    p:SetSize(w, h)
-    p:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    surface(p, fill or C.surface, border)
+local function surface(frame,fill,border,style)
+    -- Native backdrop is only a dark fallback; the actual appearance is
+    -- furnished by the artwork, which includes edge highlights and shading.
+    frame:SetBackdrop({bgFile=WHITE,edgeFile=WHITE,edgeSize=1})
+    frame:SetBackdropColor(fill[1],fill[2],fill[3],0)
+    frame:SetBackdropBorderColor(0,0,0,0)
+    style=style or (border==C.gold and "Ornate" or (fill==C.field and "Input" or "Card"))
+    skin(frame,style,style=="Outer" and 15 or 11)
+end
+local function panel(parent,x,y,w,h,fill,border,style)
+    local p=CreateFrame("Frame",nil,parent,"BackdropTemplate")
+    p:SetSize(w,h);p:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y)
+    surface(p,fill or C.surface,border,style)
     return p
 end
 
@@ -59,40 +128,41 @@ local function text(parent, value, x, y, width, size, color, justify, titleFont)
 end
 
 local function refreshButton(b)
-    local enabled = b:IsEnabled()
-    local fill, border, fg = C.field, C.line, C.text
+    local enabled=b:IsEnabled()
+    local style,fg,tint="ButtonDark",C.text,1
     if not enabled then
-        fill, border, fg = C.disabled, C.line, C.muted
-        if b.ffSelected then border, fg = C.gold, C.goldBright end
+        fg=C.muted; tint=0.61
+        if b.ffSelected then style="ButtonSelected"; fg=C.goldBright; tint=0.82 end
     elseif b.ffPrimary then
-        fill, border, fg = b.ffHover and C.goldBright or C.gold, C.gold, C.ink
-    elseif b.ffHover then
-        fill, border, fg = C.surface, C.gold, C.goldBright
-    elseif b.ffSelected then
-        fill, border, fg = C.surface, C.gold, C.goldBright
+        style="ButtonGold"; fg=C.ink; tint=b.ffHover and 1 or 0.94
+    elseif b.ffSelected or b.ffHover then
+        style="ButtonSelected"; fg=C.goldBright; tint=b.ffHover and 1 or 0.90
+    elseif b.ffCategory then
+        style="Quiet"
+    elseif b.ffTab then
+        style="Quiet"
     end
-    b:SetBackdropColor(unpack(fill))
-    b:SetBackdropBorderColor(unpack(border))
+    if b.ffPressed and enabled then tint=tint*0.73 end
+    skin(b,style,10,tint)
     b.ffLabel:SetTextColor(unpack(fg))
 end
 
-local function button(parent, label, x, y, width, height, func, primary)
-    local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    b:SetSize(width, height)
-    b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    surface(b, C.field)
-    b.ffPrimary = primary
-    b.ffLabel = text(b, label, 0, 0, width - 8, 14, C.text, "CENTER")
-    b.ffLabel:ClearAllPoints()
-    b.ffLabel:SetPoint("CENTER", b, "CENTER", 0, 0)
-    -- Text belongs to our own button, not to an inherited Blizzard template.
+local function button(parent,label,x,y,width,height,func,primary)
+    local b=CreateFrame("Button",nil,parent,"BackdropTemplate")
+    b:SetSize(width,height);b:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y)
+    b.ffPrimary=primary
+    b.ffLabel=text(b,label,0,0,width-10,primary and 17 or 15,C.text,"CENTER",true)
+    b.ffLabel:ClearAllPoints();b.ffLabel:SetPoint("CENTER",b,"CENTER",0,0)
+    if b.ffLabel.SetShadowColor then b.ffLabel:SetShadowColor(0,0,0,primary and 0.4 or 0.85) end
+    if b.ffLabel.SetShadowOffset then b.ffLabel:SetShadowOffset(0,-1) end
     function b:SetText(value) self.ffLabel:SetText(value) end
     function b:GetText() return self.ffLabel:GetText() end
-    b:SetScript("OnClick", func)
-    b:SetScript("OnEnter", function(self) self.ffHover = true; refreshButton(self) end)
-    b:SetScript("OnLeave", function(self) self.ffHover = false; refreshButton(self) end)
-    b:SetScript("OnEnable", refreshButton)
-    b:SetScript("OnDisable", refreshButton)
+    b:SetScript("OnClick",func)
+    b:SetScript("OnEnter",function(self) self.ffHover=true;refreshButton(self) end)
+    b:SetScript("OnLeave",function(self) self.ffHover=false;self.ffPressed=false;refreshButton(self) end)
+    b:SetScript("OnMouseDown",function(self) self.ffPressed=true;refreshButton(self) end)
+    b:SetScript("OnMouseUp",function(self) self.ffPressed=false;refreshButton(self) end)
+    b:SetScript("OnEnable",refreshButton);b:SetScript("OnDisable",refreshButton)
     refreshButton(b)
     return b
 end
@@ -108,12 +178,12 @@ local function tooltip(frame, heading, lines)
 end
 
 local function edit(parent, label, x, y, width, value, help)
-    text(parent, label, x, y + 18, width + 10, 12, C.muted)
-    local box = panel(parent, x, y, width, 34, C.field)
+    text(parent, label, x, y + 22, width + 8, 14, C.muted)
+    local box = panel(parent, x, y, width, 38, C.field)
     local e = CreateFrame("EditBox", nil, box)
     e:SetAllPoints(box)
     e:SetFontObject(GameFontHighlight)
-    if e.SetFont then pcall(e.SetFont, e, "Fonts\\ARIALN.TTF", 16, "") end
+    if e.SetFont then pcall(e.SetFont, e, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 16, "") end
     e:SetTextColor(unpack(C.text))
     e:SetTextInsets(10, 8, 0, 0)
     e:SetAutoFocus(false)
@@ -121,16 +191,18 @@ local function edit(parent, label, x, y, width, value, help)
     e:SetText(tostring(value))
     e:SetScript("OnEnterPressed", function(self) self:ClearFocus(); UI:Apply() end)
     e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    e:SetScript("OnEditFocusGained", function() box:SetBackdropBorderColor(unpack(C.gold)) end)
-    e:SetScript("OnEditFocusLost", function() box:SetBackdropBorderColor(unpack(C.line)) end)
+    e:SetScript("OnEditFocusGained", function() skin(box,"ButtonSelected",11,0.9) end)
+    e:SetScript("OnEditFocusLost", function() skin(box,"Input",11) end)
     tooltip(e, label, help)
     return e
 end
 
-local function metric(parent, x, y, width, label, initial, color)
-    local card = panel(parent, x, y, width, 65, C.surface)
-    text(card, label, 15, -10, width - 30, 13, C.muted)
-    return text(card, initial, 15, -29, width - 30, 23, color or C.text)
+local function metric(parent,x,y,width,label,initial,color,icon)
+    local card=panel(parent,x,y,width,84,C.surface,nil,"Card")
+    local shift=icon and 66 or 17
+    if icon then artwork(card,icon,18,-22,35,35) end
+    text(card,label,shift,-14,width-shift-12,15,C.muted)
+    return text(card,initial,shift,-35,width-shift-10,25,color or C.text,"LEFT",true)
 end
 
 local function usableIcon(icon)
@@ -192,8 +264,10 @@ function UI:UpdateRowItem(row, request)
 end
 
 local function tooltipValue(parent, label, y, color)
-    text(parent,label,16,y,154,14,C.muted)
-    return text(parent,"",169,y,178,15,color or C.text,"RIGHT")
+    local width=parent:GetWidth()
+    local split=math.floor(width*0.54)
+    text(parent,label,16,y,split-14,15,C.muted)
+    return text(parent,"",split,y,width-split-16,16,color or C.text,"RIGHT",true)
 end
 
 function UI:BuildTradeTooltip()
@@ -268,7 +342,13 @@ function UI:Build()
     if self.frame then return end
     local f = CreateFrame("Frame", "ForeverFlipWindow", UIParent, "BackdropTemplate")
     self.frame = f
-    f:SetSize(1150,720)
+    f:SetSize(1360,850)
+    -- Same 16:10 composition as the concept. Shrink only when the client's
+    -- effective UI dimensions do not fit the natural design size.
+    if f.SetScale and UIParent and UIParent.GetWidth and UIParent.GetHeight then
+        local w,h=UIParent:GetWidth(),UIParent:GetHeight()
+        if w and h and w>100 and h>100 then f:SetScale(math.min(1,(w-32)/1360,(h-32)/850)) end
+    end
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetFrameLevel(150)
@@ -276,80 +356,84 @@ function UI:Build()
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    surface(f, C.root, C.gold)
-    if UISpecialFrames then table.insert(UISpecialFrames, "ForeverFlipWindow") end
-    -- Header artwork uses a real raster texture bundled with the addon.
-    local hero=panel(f,2,-2,1146,138,{0.026,0.038,0.032,1},{0.28,0.25,0.16,1})
-    local art=hero:CreateTexture(nil,"ARTWORK")
-    art:SetSize(506,136)
-    art:SetPoint("TOPRIGHT",hero,"TOPRIGHT",-1,-1)
-    art:SetTexture("Interface\\AddOns\\ForeverFlip\\Art\\Merchant")
-    art:SetTexCoord(0.08,1,0.17,0.78)
-    self.heroTexture=art
-    local trim=f:CreateTexture(nil,"ARTWORK")
-    trim:SetPoint("TOPLEFT",f,"TOPLEFT",2,-140)
-    trim:SetPoint("TOPRIGHT",f,"TOPRIGHT",-2,-140)
-    trim:SetHeight(2)
-    trim:SetColorTexture(unpack(C.gold))
-    text(hero,"ForeverFlip",24,-18,540,36,C.goldBright,"LEFT",true)
-    self.marketName=text(hero,"",27,-61,530,15,C.muted)
-    self.status=text(hero,"",27,-99,620,14,C.text)
-    button(f,"Settings",1002,-12,96,31,function()
+    f:SetScript("OnDragStart",f.StartMoving)
+    f:SetScript("OnDragStop",f.StopMovingOrSizing)
+    surface(f,C.root,C.gold,"Outer")
+    if UISpecialFrames then table.insert(UISpecialFrames,"ForeverFlipWindow") end
+    -- Actual reference illustration and merchant mark, independent of the
+    -- functional tabs. No text or example prices in the background art.
+    local hero=CreateFrame("Frame",nil,f)
+    hero:SetSize(1354,118);hero:SetPoint("TOPLEFT",f,"TOPLEFT",3,-3)
+    local dark=hero:CreateTexture(nil,"BACKGROUND")
+    dark:SetAllPoints();dark:SetColorTexture(0.026,0.043,0.037,0.85)
+    self.heroTexture=artwork(hero,"Header",831,0,523,118)
+    artwork(hero,"Brand",18,-12,112,98)
+    local vertical=hero:CreateTexture(nil,"ARTWORK")
+    vertical:SetPoint("TOPLEFT",hero,"TOPLEFT",141,-24);vertical:SetSize(1,70)
+    vertical:SetColorTexture(.67,.53,.27,.85)
+    text(hero,"ForeverFlip",162,-18,270,37,C.goldBright,"LEFT",true)
+    self.marketName=text(hero,"",164,-71,275,16,C.text)
+    self.status=text(hero,"",422,-88,525,13,C.muted)
+    self.status:SetWordWrap(true);self.status:SetHeight(31)
+    divider(f,3,-122,1354)
+    self.discoverTab=button(f,"Discover",417,-38,144,46,function() UI:SwitchTab("discover") end)
+    self.ledgerTab=button(f,"My Flips",573,-38,136,46,function() UI:SwitchTab("ledger") end)
+    self.settingsTab=button(f,"Settings",719,-38,126,46,function()
         if UI.settingsPanel:IsShown() then UI.settingsPanel:Hide()
-        else UI.settingsPanel:SetFrameLevel(f:GetFrameLevel()+40); UI.settingsPanel:Show() end
+        else UI.settingsPanel:SetFrameLevel(f:GetFrameLevel()+40);UI.settingsPanel:Show() end
     end)
-    button(f,"X",1107,-12,29,31,function() f:Hide() end)
-
-    self.discoverTab=button(f,"Discover",365,-18,123,36,function() UI:SwitchTab("discover") end)
-    self.ledgerTab=button(f,"My Flips",499,-18,123,36,function() UI:SwitchTab("ledger") end)
+    self.discoverTab.ffTab=true;self.ledgerTab.ffTab=true;self.settingsTab.ffTab=true
+    refreshButton(self.settingsTab)
+    button(f,"X",1322,-13,28,30,function() f:Hide() end)
     local discover=CreateFrame("Frame",nil,f)
     discover:SetAllPoints(f)
     self.discover=discover
 
     -- Persistent category list doubles as the filter AND the actual server
     -- category selection. Do not silently run a full scan for this button.
-    local side=panel(discover,15,-155,211,526,C.surface)
-    text(side,"Scan categories",13,-12,185,18,C.goldBright,"LEFT",true)
-    text(side,"Select one or more",13,-37,185,13,C.muted)
-    button(side,"All",12,-59,89,27,function()
+    local side=panel(discover,15,-149,225,630,C.surface,C.gold,"Ornate")
+    text(side,"Scan categories",19,-19,187,21,C.goldBright,"LEFT",true)
+    divider(side,16,-56,193)
+    button(side,"All",16,-66,92,27,function()
         if FF:IsScanning() then return end
         for _,name in ipairs(M.CATEGORIES) do if name~="All items" then FF.settings.categories[name]=true end end
         UI:Refresh(true)
     end)
-    button(side,"None",110,-59,89,27,function()
+    button(side,"None",117,-66,92,27,function()
         if FF:IsScanning() then return end
-        FF.settings.categories={}; UI:Refresh(true)
+        FF.settings.categories={};UI:Refresh(true)
     end)
     self.categoryButtons={}
     local i=0
     for _,category in ipairs(M.CATEGORIES) do
         if category~="All items" then
             local selected=category
-            local b=button(side,category,12,-95-i*32,187,29,function()
+            local b=button(side,category,16,-103-i*42,193,39,function()
                 if FF:IsScanning() then return end
                 local set=FF.settings.categories
                 set[selected]=not set[selected] or nil
                 UI:Refresh(true)
             end)
+            b.ffCategory=true
             b.ffLabel:ClearAllPoints()
-            b.ffLabel:SetPoint("LEFT",b,"LEFT",28,0)
-            b.ffLabel:SetWidth(154)
+            b.ffLabel:SetPoint("LEFT",b,"LEFT",46,0)
+            b.ffLabel:SetWidth(143)
             b.ffLabel:SetJustifyH("LEFT")
+            if b.ffLabel.SetFont then pcall(b.ffLabel.SetFont,b.ffLabel,"Fonts\\ARIALN.TTF",17,"") end
             local square=b:CreateTexture(nil,"ARTWORK")
-            square:SetSize(16,16); square:SetPoint("LEFT",b,"LEFT",7,0)
-            square:SetColorTexture(0.15,0.21,0.16,1)
+            square:SetSize(23,23);square:SetPoint("LEFT",b,"LEFT",12,0)
+            square:SetTexture(ART.."Input")
             local check=b:CreateTexture(nil,"OVERLAY")
             check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-            check:SetSize(21,21); check:SetPoint("CENTER",square,"CENTER",0,0)
+            check:SetSize(24,24);check:SetPoint("CENTER",square,"CENTER",0,0)
+            if check.SetVertexColor then check:SetVertexColor(1,.83,.40,1) end
             b.ffCheck=check
             self.categoryButtons[category]=b
             i=i+1
         end
     end
-    self.selectedLabel=text(side,"",13,-389,184,13,C.muted)
-    self.scanButton=button(side,"Scan selected",12,-414,187,37,function()
+    self.selectedLabel=text(side,"",17,-488,191,13,C.muted,"CENTER")
+    self.scanButton=button(side,"Scan selected",16,-513,193,46,function()
         if FF:IsScanning() then FF:StopScan()
         elseif UI:Apply() then FF:StartScan("targeted") end
     end,true)
@@ -358,27 +442,27 @@ function UI:Build()
         "Up to 120 item price checks per run; repeat to cover more. No full-scan cooldown; normal search throttling applies.",
         "Keep the auction house open and avoid other auction searches during the scan."
     })
-    self.fullButton=button(side,"Full scan",12,-458,187,33,function()
+    self.fullButton=button(side,"Full scan",16,-570,193,37,function()
         if UI:Apply() then FF:StartScan("full") end
     end)
     tooltip(self.fullButton,"Full market scan",{"Downloads all auction categories in one snapshot.","Subject to the server's 15-minute full-scan cooldown."})
-    self.scanLabel=text(side,"",12,-499,188,12,C.muted,"CENTER")
+    self.scanLabel=text(side,"",16,-611,193,12,C.muted,"CENTER")
 
-    self.bestMetric=metric(discover,242,-155,290,"Best estimated profit","-",C.green)
-    self.countMetric=metric(discover,542,-155,268,"Matching flips","0")
-    self.goldMetric=metric(discover,820,-155,315,"Available gold",money(GetMoney()),C.goldBright)
+    self.bestMetric=metric(discover,260,-148,245,"Potential profit","-",C.green,"Profit")
+    self.countMetric=metric(discover,518,-148,245,"Matching flips","0",C.text,"Tag")
+    self.goldMetric=metric(discover,776,-148,245,"Available gold",money(GetMoney()),C.goldBright,"Gold")
 
     local s=FF.settings
-    self.budget=edit(discover,"Max spend / flip",242,-253,190,M.MoneyInput(s.maxSpend),
+    self.budget=edit(discover,"Max spend / flip",273,-276,168,M.MoneyInput(s.maxSpend),
         {"Maximum total cost of one flip.","Examples: 2g, 50s, 1g 25s. A bare number means gold."})
-    self.profit=edit(discover,"Minimum profit",444,-253,190,M.MoneyInput(s.minProfit),
+    self.profit=edit(discover,"Minimum profit",461,-276,168,M.MoneyInput(s.minProfit),
         {"Minimum estimated total net profit.","Examples: 50s, 2g, 1g 25s. A bare number means silver."})
-    self.roi=edit(discover,"Minimum return %",646,-253,168,s.minROI,
+    self.roi=edit(discover,"Minimum return %",649,-276,168,s.minROI,
         {"Estimated net profit divided by total purchase cost.","25% means a 1g purchase should earn at least 25s."})
-    button(discover,"Apply filters",826,-253,150,34,function() UI:Apply() end,true)
-    self.scanScope=text(discover,"",989,-260,146,13,C.muted,"RIGHT")
+    button(discover,"Apply filters",842,-274,179,42,function() UI:Apply() end,true)
+    self.scanScope=text(discover,"",260,-323,755,12,C.muted,"RIGHT")
 
-    local settingsPanel=panel(f,802,-49,330,141,C.surface,C.gold)
+    local settingsPanel=panel(f,719,-88,330,141,C.surface,C.gold,"Ornate")
     self.settingsPanel=settingsPanel
     settingsPanel:EnableMouse(true)
     settingsPanel:SetFrameLevel(f:GetFrameLevel()+40)
@@ -395,76 +479,82 @@ function UI:Build()
     text(settingsPanel,"Saved separately for each character.",16,-111,298,13,C.muted)
     settingsPanel:Hide()
 
+    -- Dedicated table and dedicated review panel: never cover the buttons
+    -- or hide live result columns behind the purchase confirmation.
+    local tablePane=panel(discover,260,-342,761,437,C.root,C.line,"Table")
     local columns={
-        {label="Item", x=252, w=232, key="name"},
-        {label="Qty", x=489, w=52, key="units"},
-        {label="Total cost", x=545, w=113, key="cost"},
-        {label="Sell each", x=664, w=108, key="sell"},
-        {label="Est. profit", x=778, w=113, key="net"},
-        {label="Return", x=896, w=78, key="roi"},
-        {label="Activity / day", x=979, w=150, key="daily"},
+        {label="Item", x=10, w=216, key="name"},
+        {label="Qty", x=230, w=39, key="units"},
+        {label="Total cost", x=271, w=88, key="cost"},
+        {label="Sell each", x=360, w=81, key="sell"},
+        {label="Est. profit", x=443, w=86, key="net"},
+        {label="Return", x=531, w=60, key="roi"},
+        {label="Activity", x=593, w=83, key="daily"},
     }
-    self.columns = columns
-    local header = panel(discover, 242, -305, 893, 32, C.surface)
-    for _, col in ipairs(columns) do
-        local current = col
-        local h = CreateFrame("Button", nil, header)
-        h:SetSize(current.w - 6, 28)
-        h:SetPoint("TOPLEFT", header, "TOPLEFT", current.x - 242, -1)
-        h.label = text(h, current.label, 0, -6, current.w - 6, 14, C.muted)
-        h:SetScript("OnClick", function() UI:SortBy(current.key) end)
-        h:SetScript("OnEnter", function(self) self.label:SetTextColor(unpack(C.goldBright)) end)
-        h:SetScript("OnLeave", function() UI:UpdateSortHeaders() end)
-        current.button = h
+    self.columns=columns
+    local header=panel(tablePane,1,-1,759,44,C.surface,nil,"Card")
+    for _,col in ipairs(columns) do
+        local current=col
+        local h=CreateFrame("Button",nil,header)
+        h:SetSize(current.w-3,42)
+        h:SetPoint("TOPLEFT",header,"TOPLEFT",current.x,-1)
+        h.label=text(h,current.label,0,-12,current.w-3,15,C.muted)
+        h:SetScript("OnClick",function() UI:SortBy(current.key) end)
+        h:SetScript("OnEnter",function(self) self.label:SetTextColor(unpack(C.goldBright)) end)
+        h:SetScript("OnLeave",function() UI:UpdateSortHeaders() end)
+        current.button=h
     end
-
-    self.rows = {}
-    for i = 1, 7 do
-        local row = CreateFrame("Button", nil, discover)
-        row:SetPoint("TOPLEFT", discover, "TOPLEFT", 242, -340 - (i - 1) * 46)
-        row:SetSize(893, 44)
-        local bg = row:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(unpack(i % 2 == 0 and C.rowAlt or C.row))
-        local hi = row:CreateTexture(nil, "HIGHLIGHT")
-        hi:SetAllPoints()
-        hi:SetColorTexture(unpack(C.hover))
-        row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(36, 36)
-        row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -4)
-        row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-        row.itemName = text(row, "", 52, -6, 185, 15, C.text)
-        row.detail = text(row, "", 52, -25, 185, 12, C.muted)
-        row.cells = {}
-        for j = 2, #columns do
-            local col = columns[j]
-            row.cells[j] = text(row, "", col.x - 242, -7, col.w - 5, 15, C.text)
+    self.rows={}
+    for i=1,7 do
+        local row=CreateFrame("Button",nil,tablePane)
+        row:SetPoint("TOPLEFT",tablePane,"TOPLEFT",2,-47-(i-1)*54)
+        row:SetSize(757,52)
+        local bg=row:CreateTexture(nil,"BACKGROUND",nil,0)
+        bg:SetAllPoints();bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
+        skin(row,"ButtonSelected",10,0.82);skinVisible(row,false)
+        local hi=row:CreateTexture(nil,"HIGHLIGHT")
+        hi:SetAllPoints();hi:SetColorTexture(unpack(C.hover))
+        divider(row,8,-51,741):SetColorTexture(.24,.29,.21,.65)
+        local iconFrame=artwork(row,"ButtonDark",8,-5,43,43)
+        row.icon=row:CreateTexture(nil,"ARTWORK",nil,1)
+        row.icon:SetSize(37,37)
+        row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",11,-8)
+        row.icon:SetTexCoord(.07,.93,.07,.93)
+        row.itemName=text(row,"",58,-8,166,15,C.text)
+        row.detail=text(row,"",58,-29,166,12,C.muted)
+        row.cells={}
+        for j=2,#columns do
+            local col=columns[j]
+            row.cells[j]=text(row,"",col.x-2,-10,col.w-5,15,C.text)
         end
-        row.costEach = text(row, "", 545 - 242, -25, 112, 12, C.muted)
-        row.activityHour = text(row, "", 979 - 242, -25, 146, 12, C.muted)
+        row.costEach=text(row,"",269,-30,86,12,C.muted)
+        row.activityHour=text(row,"",591,-30,79,11,C.muted)
         row.cells[5]:SetTextColor(unpack(C.green))
         row.cells[6]:SetTextColor(unpack(C.green))
-        row:SetScript("OnEnter", function(self) UI:ShowTradeTooltip(self) end)
-        row:SetScript("OnLeave", function() UI:HideTradeTooltip() end)
-        row:SetScript("OnClick", function(self)
-            local r = self.result
+        local function open()
+            local r=row.result
             if not r then return end
             UI:HideTradeTooltip()
-            if FF.Buy then UI:OpenReview(r)
-            else FF:Print("Purchase review unavailable.") end
-        end)
-        self.rows[i] = row
+            if FF.Buy then UI:OpenReview(r) else FF:Print("Purchase review unavailable.") end
+        end
+        row.reviewButton=button(row,"Review",681,-9,68,34,open)
+        row:SetScript("OnEnter",function(self) UI:ShowTradeTooltip(self) end)
+        row:SetScript("OnLeave",function() UI:HideTradeTooltip() end)
+        row:SetScript("OnClick",open)
+        self.rows[i]=row
     end
-    self.empty=text(discover,"",258,-405,862,16,C.muted,"CENTER")
-    self.pageLabel=text(discover,"",881,-674,134,13,C.muted,"CENTER")
-    self.prevButton=button(discover,"Prev",809,-665,65,28,function()
-        UI.page=math.max(1,(UI.page or 1)-1); UI:Render()
+    self.empty=text(tablePane,"",24,-140,713,16,C.muted,"CENTER")
+    self.empty:SetWordWrap(true);self.empty:SetHeight(70)
+    self.pageLabel=text(discover,"",1130,-811,95,14,C.muted,"CENTER")
+    self.prevButton=button(discover,"Prev",1040,-800,82,35,function()
+        UI.page=math.max(1,(UI.page or 1)-1);UI:Render()
     end)
-    self.nextButton=button(discover,"Next",1021,-665,114,28,function()
-        UI.page=math.min(UI.pages or 1,(UI.page or 1)+1); UI:Render()
+    self.nextButton=button(discover,"Next",1230,-800,115,35,function()
+        UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
-    text(f,"0.5.0-alpha",20,-696,550,12,C.muted)
-    self:BuildReview(f)
+    divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
+    text(f,"0.6.0-alpha",29,-810,260,14,C.muted)
+    self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
     self.page = 1
@@ -626,6 +716,10 @@ function UI:Render()
                 row.cells[7]:SetText(activityText(r.daily))
                 row.activityHour:SetText(r.hourly and string.format("%.1f / hour", r.hourly) or "No volume yet")
             end
+            local selected=self.reviewOp and self.reviewOp.id==r.id
+            skinVisible(row,not not selected)
+            row.reviewButton.ffSelected=not not selected
+            refreshButton(row.reviewButton)
             row:Show()
         else
             row:Hide()
@@ -680,52 +774,80 @@ end)
 -- Compact purchase review: a row click NEVER spends gold. Explicit button
 -- clicks request the quote or purchase exactly the verified single stack.
 function UI:BuildReview(parent)
-    local p=panel(parent,760,-305,375,367,C.surface,C.gold)
+    local p=panel(parent,1040,-166,305,510,C.surface,C.gold,"Ornate")
     self.reviewPanel=p
-    p:SetFrameLevel(parent:GetFrameLevel()+35)
     p:EnableMouse(true)
-    text(p,"Review purchase",15,-12,300,21,C.goldBright,"LEFT",true)
-    button(p,"X",334,-9,30,30,function() UI:CloseReview() end)
-    self.reviewName=text(p,"",15,-49,345,17,C.text)
-    self.reviewStatus=text(p,"",15,-76,345,13,C.muted)
-    self.reviewStatus:SetWordWrap(true); self.reviewStatus:SetHeight(49)
-    self.reviewQty=tooltipValue(p,"Verified quantity",-135)
-    self.reviewCap=tooltipValue(p,"Max unit price",-159)
-    self.reviewCost=tooltipValue(p,"Total cost",-183)
-    self.reviewSell=tooltipValue(p,"Suggested sell each",-207)
-    self.reviewNet=tooltipValue(p,"Est. net profit",-231,C.green)
-    self.reviewNote=text(p,"",15,-256,345,13,C.muted)
-    self.reviewNote:SetWordWrap(true); self.reviewNote:SetHeight(55)
-    self.reviewAction=button(p,"Check live prices",15,-319,345,36,function()
+    text(p,"Review purchase",17,-16,247,21,C.goldBright,"LEFT",true)
+    button(p,"X",266,-11,25,29,function() UI:CloseReview() end)
+    divider(p,17,-52,271)
+    self.reviewIconFrame=artwork(p,"ButtonDark",17,-65,53,53)
+    self.reviewIcon=p:CreateTexture(nil,"ARTWORK",nil,1)
+    self.reviewIcon:SetSize(45,45);self.reviewIcon:SetPoint("TOPLEFT",p,"TOPLEFT",21,-69)
+    self.reviewIcon:SetTexCoord(.07,.93,.07,.93)
+    self.reviewName=text(p,"Select an item",81,-67,207,18,C.goldBright,"LEFT",true)
+    self.reviewName:SetWordWrap(true);self.reviewName:SetHeight(43)
+    self.reviewMeta=text(p,"",81,-112,205,13,C.muted)
+    divider(p,17,-137,271)
+    self.reviewQty=tooltipValue(p,"Available quantity",-154)
+    divider(p,17,-184,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewCap=tooltipValue(p,"Max unit price",-193)
+    divider(p,17,-223,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewCost=tooltipValue(p,"Total cost",-232)
+    divider(p,17,-262,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewSell=tooltipValue(p,"Suggested sell each",-271)
+    divider(p,17,-301,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewNet=tooltipValue(p,"Estimated profit",-310,C.green)
+    divider(p,17,-344,271)
+    self.reviewStatus=text(p,"",17,-357,271,14,C.muted)
+    self.reviewStatus:SetWordWrap(true);self.reviewStatus:SetHeight(38)
+    self.reviewNote=text(p,"",17,-399,271,13,C.muted)
+    self.reviewNote:SetWordWrap(true);self.reviewNote:SetHeight(52)
+    self.reviewAction=button(p,"Check live prices",17,-453,271,44,function()
         if not FF.Buy then return end
         if FF.Buy.active then FF.Buy:Action()
         elseif UI.reviewOp then FF.Buy:Start(UI.reviewOp) end
     end,true)
-    p:Hide()
+    self:RefreshReview()
 end
 function UI:OpenReview(op)
     if FF.Buy.active and FF.Buy.active.phase=="pending" then
         op=FF.Buy.active.op
-        self.reviewOp=op; self.reviewPanel:Show(); self:RefreshReview(); return
+        self.reviewOp=op;self:RefreshReview();self:Render();return
     end
     self.reviewOp=op
-    self.reviewPanel:Show()
-    self.reviewPanel:SetFrameLevel(self.frame:GetFrameLevel()+35)
     FF.Buy:Start(op)
     self:RefreshReview()
+    self:Render()
 end
 function UI:CloseReview()
-    if self.reviewPanel then self.reviewPanel:Hide() end
+    self.reviewOp=nil
     if FF.Buy and FF.Buy.active and FF.Buy.active.phase~="pending" then FF.Buy:Cancel() end
+    if self.reviewPanel then self:RefreshReview() end
+    if self.rows and self.page then self:Render() end
 end
 function UI:RefreshReview()
     local b=FF.Buy
-    if not self.reviewPanel or not b then return end
-    local op=self.reviewOp or b.op
-    local s=b.active
-    if not op then return end
-    self.reviewName:SetText(op.name or "")
+    if not self.reviewPanel then return end
+    local op=self.reviewOp
+    local s=b and b.active
+    if not op or not b then
+        self.reviewName:SetText("Select an item")
+        self.reviewMeta:SetText("")
+        self.reviewIconFrame:Hide();self.reviewIcon:Hide()
+        self.reviewQty:SetText("-");self.reviewCap:SetText("-");self.reviewCost:SetText("-")
+        self.reviewSell:SetText("-");self.reviewNet:SetText("-")
+        self.reviewStatus:SetText("Choose Review on a flip to check live availability.")
+        self.reviewStatus:SetTextColor(unpack(C.muted))
+        self.reviewNote:SetText("")
+        self.reviewAction:SetText("Check live prices");self.reviewAction:Disable()
+        return
+    end
+    local name,icon=self:ResolveItem(op,true)
+    self.reviewName:SetText(name or "")
+    self.reviewMeta:SetText((op.category or "").."  |  "..(op.historyBased and "Price history" or "Early estimate"))
+    self.reviewIcon:SetTexture(icon);self.reviewIconFrame:Show();self.reviewIcon:Show()
     self.reviewStatus:SetText(b.message or "")
+    self.reviewStatus:SetTextColor(unpack(s and (s.phase=="review" or s.phase=="quoted") and C.green or C.muted))
     local p=s and s.plan
     local q=s and s.quote
     self.reviewQty:SetText(p and (p.qty.." units") or "-")
@@ -735,16 +857,16 @@ function UI:RefreshReview()
     self.reviewNet:SetText(p and ("+"..money(q and p.proceeds-q.total or p.net)) or "-")
     if s and s.phase=="review" then
         if s.kind=="commodity" then
-            self.reviewNote:SetText("Request a server quote for this quantity. You will confirm the exact quoted cost separately.")
+            self.reviewNote:SetText("Request a server quote. You will confirm its exact cost separately.")
             self.reviewAction:SetText("Request price quote")
         else
             local stack=p.stacks[1]
-            self.reviewNote:SetText(stack and ("Next stack: "..stack.qty.." units for "..money(stack.total)..". One stack per click. Remaining cheap stock can still undercut you.") or "No stack available.")
+            self.reviewNote:SetText(stack and ("Next stack: "..stack.qty.." units for "..money(stack.total)..". One verified stack per click.") or "No stack available.")
             self.reviewAction:SetText(stack and ("Buy "..stack.qty.." units") or "No stack")
         end
         self.reviewAction:Enable()
     elseif s and s.phase=="quoted" then
-        self.reviewNote:SetText("The server quotes the full quantity and total. Nothing is bought if the quote exceeds the verified cost.")
+        self.reviewNote:SetText("Confirm the verified quantity and quoted total. Higher quotes are rejected.")
         self.reviewAction:SetText("Confirm "..p.qty.." units")
         self.reviewAction:Enable()
     elseif s then
@@ -780,40 +902,40 @@ function UI:SwitchTab(tab)
 end
 
 function UI:BuildLedger(parent)
-    local pane=panel(parent,15,-155,1120,527,C.root,C.line)
+    local pane=panel(parent,15,-149,1330,630,C.root,C.line,"Table")
     self.ledgerPanel=pane
     self.ledgerStats={
-        metric(pane,10,-10,267,"Open flips","0"),
-        metric(pane,287,-10,267,"Gold tied up","0s",C.goldBright),
-        metric(pane,564,-10,267,"Realized profit","0s",C.green),
-        metric(pane,841,-10,269,"Closed flips","0"),
+        metric(pane,12,-12,316,"Open flips","0",C.text,"Tag"),
+        metric(pane,340,-12,316,"Gold tied up","0s",C.goldBright,"Gold"),
+        metric(pane,668,-12,316,"Realized profit","0s",C.green,"Profit"),
+        metric(pane,996,-12,322,"Closed flips","0",C.text,"Tag"),
     }
-    text(pane,"My Flips",15,-91,370,20,C.goldBright,"LEFT",true)
-    self.ledgerPending=text(pane,"",430,-94,675,14,C.muted,"RIGHT")
-    local h=panel(pane,10,-125,1100,30,C.surface)
-    local cols={{"Item",10,255},{"Bought",265,80},{"Total cost",350,125},{"Sold",480,65},
-        {"Net proceeds",555,130},{"Realized P/L",690,130},{"Status",825,255}}
-    for _,col in ipairs(cols) do text(h,col[1],col[2],-6,col[3],14,C.muted) end
+    text(pane,"My Flips",18,-115,400,23,C.goldBright,"LEFT",true)
+    self.ledgerPending=text(pane,"",455,-120,855,15,C.muted,"RIGHT")
+    local h=panel(pane,12,-151,1306,42,C.surface,nil,"Card")
+    local cols={{"Item",14,300},{"Bought",323,100},{"Total cost",429,156},{"Sold",591,88},
+        {"Net proceeds",685,150},{"Realized P/L",842,150},{"Status",998,290}}
+    for _,col in ipairs(cols) do text(h,col[1],col[2],-10,col[3],16,C.muted) end
     self.ledgerRows={}
     for i=1,7 do
         local row=CreateFrame("Button",nil,pane)
-        row:SetSize(1100,43); row:SetPoint("TOPLEFT",pane,"TOPLEFT",10,-158-(i-1)*43)
+        row:SetSize(1306,51); row:SetPoint("TOPLEFT",pane,"TOPLEFT",12,-196-(i-1)*53)
         local bg=row:CreateTexture(nil,"BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
         local hilite=row:CreateTexture(nil,"HIGHLIGHT"); hilite:SetAllPoints(); hilite:SetColorTexture(unpack(C.hover))
-        row.icon=row:CreateTexture(nil,"ARTWORK"); row.icon:SetSize(32,32); row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",7,-5)
-        row.name=text(row,"",47,-4,210,15,C.text)
-        row.date=text(row,"",47,-24,210,12,C.muted)
+        row.icon=row:CreateTexture(nil,"ARTWORK"); row.icon:SetSize(39,39); row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",9,-6)
+        row.name=text(row,"",60,-7,248,17,C.text)
+        row.date=text(row,"",60,-29,248,13,C.muted)
         row.values={}
-        for j=2,#cols do row.values[j]=text(row,"",cols[j][2],-11,cols[j][3],15,C.text) end
+        for j=2,#cols do row.values[j]=text(row,"",cols[j][2],-14,cols[j][3],16,C.text) end
         row:SetScript("OnClick",function(self) if self.lot then UI:OpenLedgerDetail(self.lot,self.pending) end end)
         self.ledgerRows[i]=row
     end
-    self.ledgerEmpty=text(pane,"No confirmed flips yet. Review a purchase from Discover.",16,-236,1090,17,C.muted,"CENTER")
+    self.ledgerEmpty=text(pane,"No confirmed flips yet. Review a purchase from Discover.",20,-288,1290,18,C.muted,"CENTER")
     self.ledgerPage=1
-    self.ledgerPageLabel=text(pane,"",869,-480,100,14,C.muted,"CENTER")
-    button(pane,"Prev",787,-472,75,34,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
-    button(pane,"Next",982,-472,126,34,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
-    text(pane,"Click a flip to manage its listed auctions, record sale proceeds and lost fees.",15,-480,750,14,C.muted)
+    self.ledgerPageLabel=text(pane,"",1080,-589,100,14,C.muted,"CENTER")
+    button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
+    button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
+    text(pane,"Click a flip to manage its listed auctions, record sale proceeds and lost fees.",18,-589,910,14,C.muted)
     self:BuildLedgerDetail(parent)
     pane:Hide()
 end
@@ -859,7 +981,7 @@ function UI:RefreshLedger()
     if self.ledgerDetail and self.ledgerDetail:IsShown() then self:RefreshLedgerDetail() end
 end
 function UI:BuildLedgerDetail(parent)
-    local p=panel(parent,655,-195,480,481,C.surface,C.gold)
+    local p=panel(parent,850,-215,495,481,C.surface,C.gold,"Ornate")
     self.ledgerDetail=p
     p:SetFrameLevel(parent:GetFrameLevel()+45); p:EnableMouse(true)
     self.ledgerDetailName=text(p,"",15,-13,415,19,C.goldBright,"LEFT",true)

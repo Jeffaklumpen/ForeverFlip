@@ -51,6 +51,8 @@ function Frame:IsEnabled() return self.enabled end
 function Frame:SetText(s) self.value=s end
 function Frame:GetText() return self.value end
 function Frame:SetTexture(t) self.texture=t end
+function Frame:SetVertexColor(...) self.vertex={...} end
+function Frame:SetScale(s) self.scale=s end
 function Frame:CreateFontString() return new("FontString",nil,self) end
 function Frame:CreateTexture() return new("Texture",nil,self) end
 for _,method in ipairs({
@@ -95,6 +97,15 @@ assert(loadfile("ForeverFlip/UI.lua"))("ForeverFlip",FF)
 local U=FF.UI
 U:Show()
 assert(U.frame:IsShown() and #U.results==2)
+assert(U.frame:GetWidth()==1360 and U.frame:GetHeight()==850)
+assert(U.frame.ffSkinStyle=="Outer")
+assert(U.scanButton.ffSkinStyle=="ButtonGold" and #U.scanButton.ffSkin==9)
+U.scanButton:Run("OnMouseDown")
+assert(U.scanButton.ffPressed and U.scanButton.ffSkin[1].vertex[1]<0.8)
+U.scanButton:Run("OnMouseUp")
+assert(not U.scanButton.ffPressed)
+assert(U.reviewPanel:GetParent()==U.discover and not U.reviewAction:IsEnabled())
+assert(U.rows[1].reviewButton and U.rows[1].reviewButton:GetText()=="Review")
 assert(U.countMetric:GetText()=="2")
 assert(U.rows[1].itemName:GetText()~="" and U.rows[1].icon.texture)
 assert(M.CategoryCount(FF.settings.categories)==2)
@@ -106,10 +117,10 @@ assert(U.tradeTooltip:IsShown() and U.tradeTooltip.quantity:GetText()=="10 units
 assert(U.tradeTooltip.cost:GetText()=="10s")
 U.rows[1]:Run("OnLeave")
 assert(not U.tradeTooltip:IsShown())
-U.rows[1]:Run("OnClick")
-assert(U.reviewPanel:IsShown() and FF.Buy.op.id==2)
+U.rows[1].reviewButton:Run("OnClick")
+assert(U.reviewPanel:IsShown() and FF.Buy.op.id==2 and U.rows[1].reviewButton.ffSelected)
 U:CloseReview()
-assert(not U.reviewPanel:IsShown())
+assert(U.reviewPanel:IsShown() and U.reviewName:GetText()=="Select an item" and not U.reviewAction:IsEnabled())
 local id=FF.Ledger:Begin({id=2,name="Healing Potion",icon=456},5,500,"commodity")
 local lot=FF.Ledger:Confirm(id)
 U.ledgerTab:Run("OnClick")
