@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, initially focused on trade goods.
 
-**Version 0.1.2-alpha — first in-game test required.** No automatic buying, posting or cancelling, no external data connection, and no account credentials.
+**Version 0.1.3-alpha — first in-game test required.** No automatic buying, posting or cancelling, no external data connection, and no account credentials.
 
 ## Install on Windows
 
@@ -27,7 +27,7 @@ For errors, run `/console scriptErrors 1` then `/reload`. Send a screenshot of t
 
 ## Updating from 0.1.0
 
-Exit WoW or log out normally first to save your settings. Replace the old addon folder with the new inner ForeverFlip folder, keeping the WTF folder untouched. Open the game again. Select your ruleset once to initialize your market. The native minimap button has the name ForeverFlipMinimapButton and a visible FF label, specifically for minimap-frame collectors such as OneForAll - Forever. The auction launcher is anchored to the bottom bar. Both launchers are independent of the market scanner. If missing, open the Auction House and type /fflip debug: it prints frame names, visibility, parents and any launcher errors. External collector behavior still needs in-game testing.
+Exit WoW or log out normally first to save your settings. Replace the old addon folder with the new inner ForeverFlip folder, keeping the WTF folder untouched. Open the game again. Select your ruleset once to initialize your market. The native minimap button has the name ForeverFlipMinimapButton and a visible FF label, specifically for minimap-frame collectors such as OneForAll - Forever. The auction launcher appears at the right side of the bottom bar, just left of Mastercraft when detected. The ForeverFlip window is drawn above the launcher. Both launchers are independent of the market scanner. If missing, open the Auction House and type /fflip debug: it prints frame names, visibility, parents and any launcher errors. External collector behavior still needs in-game testing.
 
 ## What the alpha does
 
