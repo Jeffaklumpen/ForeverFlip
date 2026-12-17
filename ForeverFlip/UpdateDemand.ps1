@@ -83,16 +83,43 @@ try {
     if ($seen.Count -eq 0) {throw 'No usable sales records returned; existing data kept.'}
     $lines.Add('}}')
     $target=Join-Path $PSScriptRoot 'DemandData.lua'
-    $temporary=Join-Path $PSScriptRoot ("DemandData."+[Guid]::NewGuid().ToString('N')+'.tmp')
+    $nonce=[Guid]::NewGuid().ToString('N')
+    $temporary=Join-Path $PSScriptRoot ("DemandData."+$nonce+'.tmp')
+    # Windows PowerShell 5.1 can marshal $null to an empty string in a
+    # .NET string parameter. File.Replace then rejects the backup path.
+    # Supply a real same-directory backup path for an atomic replacement.
+    $backup=Join-Path $PSScriptRoot ("DemandData."+$nonce+'.bak')
     try {
         [IO.File]::WriteAllLines($temporary,$lines.ToArray(),(New-Object Text.UTF8Encoding($false)))
-        if ([IO.File]::Exists($target)) { [IO.File]::Replace($temporary,$target,$null) }
-        else { [IO.File]::Move($temporary,$target) }
-    } finally { if ([IO.File]::Exists($temporary)) {[IO.File]::Delete($temporary)} }
+        if ([IO.File]::Exists($target)) {
+            [IO.File]::Replace($temporary,$target,$backup)
+        } else {
+            [IO.File]::Move($temporary,$target)
+        }
+    } catch {
+        # If Windows moved the original before failing, restore it. Never
+        # discard a backup when the replacement failed.
+        if (![IO.File]::Exists($target) -and [IO.File]::Exists($backup)) {
+            try { [IO.File]::Move($backup,$target) } catch {
+                Write-Warning "Previous sales data can be recovered from $backup"
+            }
+        } elseif ([IO.File]::Exists($backup)) {
+            Write-Warning "Previous sales data can be recovered from $backup"
+        }
+        throw
+    } finally {
+        if ([IO.File]::Exists($temporary)) {
+            try { [IO.File]::Delete($temporary) } catch { Write-Warning "Could not remove temporary file: $temporary" }
+        }
+    }
+    # Successful replacement: the prior snapshot is no longer needed.
+    if ([IO.File]::Exists($backup)) {
+        try { [IO.File]::Delete($backup) } catch { Write-Warning "Old snapshot backup retained at $backup" }
+    }
     Write-Host "Success: $($seen.Count) items for $label." -ForegroundColor Green
     Write-Host 'Restart WoW to load the updated data. Refresh at most once an hour.'
 } catch {
     Write-Host "Update failed: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host 'Previous sales data has not been replaced.'
+    Write-Host 'The update did not finish. Check any recovery message above.'
     exit 1
 }
