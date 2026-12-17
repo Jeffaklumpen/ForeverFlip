@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.4.0-alpha — targeted category scanning, illustrated merchant interface and purchase-plan tooltip; in-game verification required.** No automatic buying, posting or cancelling, no external data connection, and no account credentials.
+**Version 0.5.0-alpha — experimental live purchase review and per-character flip ledger; in-game verification required.** No background or unattended purchases, auto-posting or auto-cancelling; all purchases require an explicit click. No external data connection or account credentials.
 
 ## Install on Windows
 
@@ -10,7 +10,7 @@ An experimental Auction House flip finder for World of Warcraft: Forever, coveri
 2. Open the extracted repository folder (usually ForeverFlip-main).
 3. Copy the inner **ForeverFlip** folder containing ForeverFlip.toc into your WoW Forever AddOns folder, usually:
    `World of Warcraft\_forever_\Interface\AddOns\ForeverFlip\`
-4. Check the final paths: `AddOns\ForeverFlip\ForeverFlip.toc`, `Market.lua`, `UI.lua`, `Targeted.lua`, `Scanner.lua`, `Launchers.lua` must be together, with the bundled `Art/Merchant.tga` texture.
+4. Check the final paths: `AddOns\ForeverFlip\ForeverFlip.toc`, `Market.lua`, `Trading.lua`, `Buy.lua`, `UI.lua`, `Targeted.lua`, `Scanner.lua`, `Launchers.lua` must be together, with the bundled `Art/Merchant.tga` texture.
 5. Restart WoW completely for a new addon folder. Enable ForeverFlip in the AddOns menu if needed.
 
 If the addon is marked out of date, send the result of `/run print(GetBuildInfo())`. The current TOC includes 16001 and 16002; support for those builds has not been verified in-game yet.
@@ -20,7 +20,7 @@ If the addon is marked out of date, send the result of `/run print(GetBuildInfo(
 1. Log in and open a regular faction auctioneer. Click **ForeverFlip** in the Auction House (beside Mastercraft when space permits, otherwise in the upper-right header), or the coin icon on the minimap / your OneForAll button collector. `/fflip` and `/foreverflip` still work.
 2. Select your ruleset (**Normal**, **PvP**, or **RP**) in ForeverFlip's **Settings** once per character, then tick one or more categories on the left and click **Scan selected** (or **Full scan** for a complete market snapshot). The client hides realm names, so they are not used; the selected ruleset, client region and faction keep separate histories. If region is unavailable, the history stays character-local. Data from the previous realm-key format is retained but not merged automatically.
 3. Wait for the scan to finish. The checkboxes select the server-side categories for the next targeted scan and also filter the displayed snapshot. The targeted scan screens the selected categories, then checks up to 120 candidate item price books or four minutes per run. It is not a full scan and can be repeated independently of the full-scan cooldown; normal search throttling applies. If no results appear, lower the filters or increase max spend within your available gold; no results may also mean no qualifying flips exist.
-4. Hover over a row to see the illustrated interface's purchase/sale plan: estimated net profit and return, quantity, buy each, total cost, suggested sell each, next price with supporting quantity, and recent AH activity. Clicking a row prints the purchase plan to chat. Search for the item manually in the Auction House and verify the current prices before buying.
+4. Hover over a row to see the illustrated interface's purchase/sale plan: estimated net profit and return, quantity, buy each, total cost, suggested sell each, next price with supporting quantity, and recent AH activity. Click a row to open the live purchase review; the first click does not buy. Verify the server-confirmed cost before choosing to proceed.
 5. Repeat selected-category scans to cover additional candidates, or repeat full scans after the server's full-scan cooldown (typically 15 minutes). Repeated complete price-book observations are required for an activity estimate. Log out normally or use /reload so SavedVariables can be written. Restart and check that the history remains.
 
 For errors, run `/console scriptErrors 1` then `/reload`. Send a screenshot of the error, the scan status and `/run print(GetBuildInfo())`. The targeted API is experimental; if it is blocked or times out, preserve the saved snapshot and use Full scan.
@@ -28,6 +28,24 @@ For errors, run `/console scriptErrors 1` then `/reload`. Send a screenshot of t
 ## Updating from earlier versions
 
 Exit WoW or log out normally first to save your settings. Replace the old addon folder with the new inner ForeverFlip folder, keeping the WTF folder untouched. Open the game again. Select your ruleset once to initialize your market. The native minimap button has the name ForeverFlipMinimapButton and a visible FF label, specifically for minimap-frame collectors such as OneForAll - Forever. The auction launcher is parented to the actual auction window and uses its scale. It appears just left of Mastercraft when that position is within the bottom bar; otherwise it falls back to the upper-right header so it does not cover the AH tabs. The ForeverFlip window is drawn above the launcher. If OneForAll 6.17.0 has collected the minimap button but hidden it, ForeverFlip restores its own button when the collector opens, without modifying OneForAll. Both launchers are independent of the market scanner. If missing, open the Auction House and type /fflip debug: it prints frame names, visibility, parents and any launcher errors. External collector behavior still needs in-game testing.
+
+## Review a purchase
+
+1. Open a regular faction auctioneer and stop any active scan. Click a candidate row in Discover. Nothing is purchased on this first click.
+2. ForeverFlip performs an item-specific search, waits for complete detail results, and recomputes the quantity, exact purchase cost, comparison price and estimated net margin. The original scan price, planned quantity, total cost, user budget and profit filters are upper/lower bounds. If fewer cheap units remain, the plan shrinks; if the next price collapses or a larger cheap price wall appears, the plan stops.
+3. For commodity purchases, **Request price quote** requests the server's quote. Confirm the quoted quantity and total with a second explicit click. A higher quote, expired quote, unsupported API, not enough gold or changed filters aborts. The server provides a total and displayed unit price, not a per-listing reservation breakdown; the guard caps the verified aggregate cost, and cannot guarantee resale or the individual prices of a mixed commodity quote.
+4. For regular item auctions, **Buy [quantity] units** purchases only the one verified auction stack using its auction ID and exact buyout amount. Multiple stacks require separate player clicks, with a new review after each stack. An incomplete buy may leave other cheap listings in the market. Gear variants remain manual purchases.
+5. The ledger records a confirmed transaction only after matching the relevant purchase-success event. Timed-out or interrupted requests appear as unconfirmed and do not count as purchases until the player independently verifies them. Do not retry blindly if the server response is uncertain.
+
+Search, quote, and purchase confirmation behavior is experimental and requires a small live test in the Forever client; the addon never bypasses hardware-event restrictions. Avoid searching through other auction addons while reviewing a purchase.
+
+## My Flips
+
+- Confirmed buy lots, quantity, total cost, sold quantity, actual net proceeds, realized P/L, open inventory cost and status are stored separately per character.
+- After posting from the normal Auction House, open its Auctions tab or use Refresh owned listings. Click a flip in My Flips, choose the matching unlinked listing (Next listing if there are several) and click Link listing. The ledger monitors the exact auction ID for available sold, cancelled and expired notifications. An absent auction is not treated as sold.
+- Actual proceeds are not guessed from a listing's asking price. Click a lot and enter the actual net proceeds and units sold. At your mailbox, Fill from sale mail can fill the fields from one matching paid seller invoice; review before recording. Returned deposits are excluded and the auction fee is already deducted from the net. Multiple matching invoices or missing quantities require manual entry.
+- Partial sales and returned/relisted inventory remain open. Record fee only records actual lost deposits or additional fees. Mark returned is a manual bookkeeping action; it does not cancel an auction. Realized P/L deducts proportional purchase cost and logged lost fees.
+- Purchases made outside ForeverFlip are not automatically attributed to flips. A linked listing's state is tracked when the client emits an identifiable event; offline or ambiguous outcomes need manual reconciliation.
 
 ## What the alpha does
 
@@ -49,7 +67,7 @@ Exit WoW or log out normally first to save your settings. Replace the old addon 
 - Improve the market reference and validate measured activity.
 - Verify targeted browse/item query support, throttling and event behavior in the live Forever client; tune the candidate cap based on observed performance.
 - Investigate external player-sourced auctionhouse.fyi data via a permitted companion/import workflow (the addon itself cannot call web APIs).
-- Track confirmed personal sales, purchase costs and relist outcomes.
+- Verify purchase events and ownership reconciliation in the live client; improve safe mailbox reconciliation and automatic listing attribution without guessing.
 - Build a Flip Score after sufficient data and validation.
 
 ## Tests
@@ -57,7 +75,8 @@ Exit WoW or log out normally first to save your settings. Replace the old addon 
 Pure market calculations: `lua5.1 tests/market_test.lua` (from the repo root).
 Mocked UI and launcher wiring: `lua5.1 tests/ui_test.lua`.
 Mocked targeted query state machine: `lua5.1 tests/targeted_test.lua`.
-These tests also run with texlua (Lua 5.3). The mocks cover multi-category selection, sorting, filters, the custom tooltip, separate scan buttons, launcher positioning/visibility, browse pagination, category-scoped queries, complete item/commodity price levels and cancellation. They do not reproduce the live client, actual rendering, OneForAll internals or server throttling.
+Mocked live purchase and ledger guard: `lua5.1 tests/trading_test.lua`.
+These tests also run with texlua (Lua 5.3). The mocks cover multi-category selection, sorting, filters, the custom tooltip, separate scan buttons, launcher positioning/visibility, browse pagination, category-scoped queries, complete item/commodity price levels and cancellation, shrinking quantities, quote increases, user-click confirmation, duplicate/unrelated purchase events, partial sales, linked cancellations and realized P/L. They do not reproduce the live client, actual rendering, OneForAll internals or server throttling.
 
 ## Original visual asset
 

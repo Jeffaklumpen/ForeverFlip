@@ -31,7 +31,7 @@ local function initialize()
     db.settings.category = nil
     if not M.SORT_KEYS[db.settings.sortKey] then db.settings.sortKey = "net" end
     if type(db.settings.sortAscending) ~= "boolean" then db.settings.sortAscending = false end
-    db.schema = 5
+    db.schema = 6
     if type(ForeverFlipCharacterDB) ~= "table" then ForeverFlipCharacterDB = {} end
     local character = ForeverFlipCharacterDB
     if type(character.markets) ~= "table" then character.markets = {} end
@@ -39,6 +39,7 @@ local function initialize()
     if type(db.minimap) ~= "table" then db.minimap = {} end
     if type(db.minimap.minimapPos) ~= "number" then db.minimap.minimapPos = 225 end
     FF.db, FF.settings, FF.character = db, db.settings, character
+    if FF.Ledger then FF.Ledger:RecoverPending() end
 end
 
 local function selectMarket()
@@ -57,7 +58,7 @@ local function selectMarket()
 end
 
 function FF:SetRuleset(ruleset)
-    if self:IsScanning() then self:Print("Finish the scan before changing the market."); return end
+    if self:IsScanning() or (self.Buy and self.Buy.active) then self:Print("Finish the scan or purchase review before changing the market."); return end
     if not M.IsRuleset(ruleset) then return end
     if not FF.db then initialize() end
     FF.character.ruleset = ruleset
@@ -227,6 +228,7 @@ function FF:StopScan()
 end
 
 function FF:StartScan(mode)
+    if self.Buy and self.Buy.active then self:Print("Close the purchase review before scanning."); return end
     if self:IsScanning() then self:Print("A scan is already running."); return end
     if not selectMarket() then self:SetStatus(self.marketIssue); UI:Refresh(true); return end
     local auctionFrame = getAuctionFrame()
