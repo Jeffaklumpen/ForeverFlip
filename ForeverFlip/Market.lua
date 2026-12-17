@@ -1,0 +1,168 @@
+-- Pure market model. All prices are integer copper per item, rounded up on input.
+local _, FF = ...
+local M = {}
+FF.Market = M
+
+M.MAX_HISTORY = 64
+M.MAX_AGE = 7 * 86400
+M.MIN_INTERVAL = 5 * 60
+M.MAX_INTERVAL = 2 * 3600
+
+function M.Add(book, id, name, count, buyout)
+    if type(id) ~= "number" or type(count) ~= "number" or count < 1
+        or type(buyout) ~= "number" or buyout <= 0 then return end
+    local price = math.ceil(buyout / count)
+    local item = book[id]
+    if not item then
+        item = { name = name or ("Item " .. id), levels = {} }
+        book[id] = item
+    end
+    item.levels[price] = (item.levels[price] or 0) + count
+end
+
+function M.Prices(item)
+    local prices = {}
+    if item then
+        for price, qty in pairs(item.levels) do
+            if qty > 0 then prices[#prices + 1] = price end
+        end
+    end
+    table.sort(prices)
+    return prices
+end
+
+function M.Total(item)
+    local n = 0
+    if item then
+        for _, qty in pairs(item.levels) do n = n + qty end
+    end
+    return n
+end
+
+function M.Median(values)
+    local n = #values
+    if n == 0 then return nil end
+    table.sort(values)
+    if n % 2 == 1 then return values[(n + 1) / 2] end
+    return math.floor((values[n / 2] + values[n / 2 + 1]) / 2)
+end
+
+-- Activity is visible units removed from price levels, NOT verified sales.
+-- Cancellations, expired auctions, relisting and unseen transactions all affect it.
+function M.Removed(old, new)
+    local n = 0
+    if old then
+        for price, qty in pairs(old.levels) do
+            n = n + math.max(0, qty - ((new and new.levels[price]) or 0))
+        end
+    end
+    return n
+end
+
+function M.NewMarket()
+    return { history = {}, latest = nil, scans = 0 }
+end
+
+function M.Record(market, book, now)
+    local old = market.latest
+    if old and now <= old.at then return false end
+    local dt = old and (now - old.at) or 0
+    local validInterval = dt >= M.MIN_INTERVAL and dt <= M.MAX_INTERVAL
+    local ids = {}
+    for id in pairs(book) do ids[id] = true end
+    if old then for id in pairs(old.book) do ids[id] = true end end
+    for id in pairs(ids) do
+        local current = book[id]
+        local previous = old and old.book[id]
+        local history = market.history[id] or {}
+        market.history[id] = history
+        local low = M.Prices(current)[1]
+        local row = { at = now, low = low }
+        if validInterval and previous then
+            row.removed = M.Removed(previous, current)
+            row.seconds = dt
+        end
+        history[#history + 1] = row
+    end
+    for id, history in pairs(market.history) do
+        while #history > M.MAX_HISTORY or (#history > 0 and history[1].at < now - M.MAX_AGE) do
+            table.remove(history, 1)
+        end
+        if #history == 0 then market.history[id] = nil end
+    end
+    market.latest = { at = now, book = book }
+    market.scans = (market.scans or 0) + 1
+    return true
+end
+
+function M.Reference(history, now)
+    local values = {}
+    for _, row in ipairs(history or {}) do
+        -- Exclude current snapshot from the historical reference.
+        if row.low and row.at < now and row.at >= now - M.MAX_AGE then
+            values[#values + 1] = row.low
+        end
+    end
+    return M.Median(values), #values
+end
+
+function M.Activity(history, now)
+    local n, secs, samples = 0, 0, 0
+    -- Use observed, recent intervals only; never count idle/offline time.
+    for _, row in ipairs(history or {}) do
+        if row.seconds and row.at >= now - 86400 then
+            n = n + row.removed
+            secs = secs + row.seconds
+            samples = samples + 1
+        end
+    end
+    if samples < 2 or secs < 1800 then return nil, nil, samples, secs end
+    return n * 3600 / secs, n * 86400 / secs, samples, secs
+end
+
+-- Buy the entire cheapest tier; never pretend a single stack removes a bigger wall.
+-- Reference price is capped at the next visible price less 1 copper, and by
+-- historical median of previous cheapest prices when 3+ samples exist.
+function M.Find(market, settings, money)
+    if not market or not market.latest then return {} end
+    local latest = market.latest
+    local results = {}
+    local fee = math.max(0, math.min(100, settings.feePct or 5))
+    local cap = math.min(settings.maxSpend or 100000, money or math.huge)
+    for id, item in pairs(latest.book) do
+        local prices = M.Prices(item)
+        if #prices >= 2 then
+            local low, nextPrice = prices[1], prices[2]
+            local qty = item.levels[low]
+            local cost = qty * low
+            local history = market.history[id]
+            local ref, samples = M.Reference(history, latest.at)
+            local target = nextPrice - 1
+            if ref and samples >= 3 then target = math.min(target, ref) end
+            -- Round the fee upwards per item, conservatively.
+            local netUnit = target - math.ceil(target * fee / 100) - low
+            local net = netUnit * qty
+            local roi = 100 * net / cost
+            if qty <= (settings.maxUnits or 100) and cost <= cap
+                and net > 0 and net >= (settings.minProfit or 1000)
+                and roi >= (settings.minROI or 20) then
+                local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
+                results[#results + 1] = {
+                    id = id, name = item.name, units = qty, buy = low,
+                    nextPrice = nextPrice, sell = target, cost = cost, net = net,
+                    roi = roi, ref = ref, samples = samples,
+                    supply = M.Total(item), hourly = hourly, daily = daily,
+                    intervals = intervals, seconds = seconds,
+                }
+            end
+        end
+    end
+    table.sort(results, function(a, b)
+        if a.net == b.net then
+            if a.roi == b.roi then return a.id < b.id end
+            return a.roi > b.roi
+        end
+        return a.net > b.net
+    end)
+    return results
+end

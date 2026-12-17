@@ -1,2 +1,54 @@
 # ForeverFlip
-Auction House flipping addon for WoW Forever
+
+An experimental Auction House flip finder for World of Warcraft: Forever, initially focused on trade goods.
+
+**Version 0.1.0-alpha — first in-game test required.** No automatic buying, posting or cancelling, no external data connection, and no account credentials.
+
+## Install on Windows
+
+1. On GitHub, choose **Code → Download ZIP** and extract the archive.
+2. Open the extracted repository folder (usually ForeverFlip-main).
+3. Copy the inner **ForeverFlip** folder containing ForeverFlip.toc into your WoW Forever AddOns folder, usually:
+   `World of Warcraft\_forever_\Interface\AddOns\ForeverFlip\`
+4. Check the final paths: `AddOns\ForeverFlip\ForeverFlip.toc`, `Market.lua`, `UI.lua`, `Scanner.lua` must be together.
+5. Restart WoW completely for a new addon folder. Enable ForeverFlip in the AddOns menu if needed.
+
+If the addon is marked out of date, send the result of `/run print(GetBuildInfo())`. The current TOC includes 16001 and 16002; support for those builds has not been verified in-game yet.
+
+## First test
+
+1. Log in and type `/fflip` or `/foreverflip`.
+2. Open a regular faction auctioneer and click **Scan Auction House** in ForeverFlip.
+3. Wait for the scan to finish. If no results appear, lower the filters or increase max spend within your available gold; no results may also mean no qualifying flips exist.
+4. Hover over the rows to see total spend, current supply, the next price level and history. Clicking a row prints the purchase plan to chat. Search for the item manually in the Auction House and verify the current prices before buying.
+5. Repeat at least two more times after the server's full-scan cooldown (typically 15 minutes). Log out normally or use /reload so SavedVariables can be written. Restart and check that the history remains.
+
+For errors, run `/console scriptErrors 1` then `/reload`. Send a screenshot of the error, the scan status and `/run print(GetBuildInfo())`. If a full scan is blocked, we will test the Forever-compatible paginated API next.
+
+## What the alpha does
+
+- Manual full scans via C_AuctionHouse.ReplicateItems. No scan if the AH is closed. A local cooldown and timeout prevent repeated requests.
+- Saves trade-good price levels and a limited seven-day history (up to 64 observations per item), separated by realm and faction.
+- Finds the cheapest complete price tier and the gap to the next tier. Suggested sell price is one copper below the next tier, capped at the median previous cheapest price once at least three history samples exist.
+- Calculates estimated net profit after an editable sale fee (default 5%, an assumption). Deposits, auction competition and unsold stock are not included. Unit buy prices are rounded up to whole copper, making cost estimates conservative.
+- Filters by ROI, net profit, per-item spend and quantity. Opportunities are ranked by estimated total net profit, with the character's current available gold as a further cap.
+- Tracks visible listing reductions per price level and extrapolates recent observed intervals into Removed/h and Removed/d only after at least two valid intervals totaling 30 minutes. Intervals longer than two hours or shorter than five minutes are ignored. These are **activity proxies, not verified sales**: cancellations, expiration, repricing, new listings and changes between scans can skew them substantially.
+- First-scan opportunities are labelled Unverified. Check live prices; neither displayed profits nor activity estimates are guaranteed.
+- If data is unreadable or incomplete, the scan is discarded rather than writing misleading history.
+
+## Roadmap
+
+- Use live client feedback to confirm the scanner and TOC.
+- Improve market reference, add more useful sorting and validate measured activity.
+- Investigate external player-sourced auctionhouse.fyi data via a permitted companion/import workflow (the addon itself cannot call web APIs).
+- Track confirmed personal sales, purchase costs and relist outcomes.
+- Build a Flip Score after sufficient data and validation.
+
+## Tests
+
+Pure market calculations: `lua5.1 tests/market_test.lua` (from the repo root).
+These tests do not emulate the game UI or Auction House API.
+
+## Privacy
+
+SavedVariables are local; no networking or seller identity collection. This repository contains source code only. No account-specific market information is uploaded.
