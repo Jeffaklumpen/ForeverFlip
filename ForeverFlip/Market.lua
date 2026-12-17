@@ -8,6 +8,32 @@ M.MAX_AGE = 7 * 86400
 M.MIN_INTERVAL = 5 * 60
 M.MAX_INTERVAL = 2 * 3600
 
+M.RULESETS = { "Normal", "PvP", "RP" }
+local regions = { [1]="US", [2]="KR", [3]="EU", [4]="TW", [5]="CN",
+    [41]="US", [42]="KR", [43]="EU", [44]="TW", [45]="CN",
+    [81]="US", [82]="KR", [83]="EU", [84]="TW", [85]="CN" }
+
+function M.IsRuleset(ruleset)
+    return ruleset == "Normal" or ruleset == "PvP" or ruleset == "RP"
+end
+
+-- Forever deliberately hides realm names. Never try to reconstruct them.
+-- The player selects a ruleset once per character; faction and region come
+-- from public client APIs. Unknown region histories remain character-local.
+function M.MarketIdentity(region, ruleset, faction)
+    if not M.IsRuleset(ruleset) then
+        return nil, "Choose Normal, PvP or RP before scanning."
+    end
+    if faction ~= "Alliance" and faction ~= "Horde" then
+        return nil, "Faction unavailable. Log in to a Horde or Alliance character."
+    end
+    region = tonumber(region) or 0
+    local hasRegion = region > 0
+    local regionLabel = hasRegion and (regions[region] or ("Region " .. region)) or "Unknown region"
+    local key = "Forever:" .. region .. ":" .. ruleset .. ":" .. faction
+    return key, regionLabel .. " / " .. ruleset .. " / " .. faction, hasRegion
+end
+
 function M.Add(book, id, name, count, buyout)
     if type(id) ~= "number" or type(count) ~= "number" or count < 1
         or type(buyout) ~= "number" or buyout <= 0 then return end

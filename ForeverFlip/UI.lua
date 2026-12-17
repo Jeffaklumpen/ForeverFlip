@@ -67,7 +67,15 @@ function UI:Build()
     close:SetPoint("TOPRIGHT", 0, 0)
     local title = text(f, "ForeverFlip", 20, -17, 200, "GameFontNormalLarge")
     title:SetTextColor(0.98, 0.77, 0.35)
-    self.marketName = text(f, "", 205, -23, 725)
+    self.marketName = text(f, "", 205, -23, 345)
+    self.marketName:SetWordWrap(false)
+    text(f, "Ruleset:", 560, -23, 64)
+    self.rulesetButtons = {}
+    for i, ruleset in ipairs(M.RULESETS) do
+        local selected = ruleset
+        self.rulesetButtons[selected] = button(f, selected, 625 + (i - 1) * 92, -15, 85,
+            function() FF:SetRuleset(selected) end)
+    end
     self.scanButton = button(f, "Scan Auction House", 20, -48, 180, function() FF:StartScan() end)
     self.status = text(f, "", 215, -55, 755)
     self.status:SetWordWrap(false)
@@ -142,7 +150,7 @@ function UI:Build()
         UI.page = math.min(UI.pages or 1, (UI.page or 1) + 1); UI:Render()
     end)
     text(f, "Activity = removed listings, not confirmed sales. Profit excludes deposits. No automatic purchases.", 20, -505, 960)
-    text(f, "0.1.0-alpha  |  Trade goods only  |  Use the auction house to verify live prices.", 20, -524, 900)
+    text(f, "0.1.1-alpha  |  Trade goods only  |  Use the auction house to verify live prices.", 20, -524, 900)
     self.page = 1
     f:Hide()
 end
@@ -180,7 +188,11 @@ end
 
 function UI:Refresh(reset)
     if not self.frame then return end
-    self.marketName:SetText(FF.marketKey or "No market")
+    self.marketName:SetText(FF.marketKey or "Select your market once")
+    for ruleset, b in pairs(self.rulesetButtons) do
+        if FF.character and FF.character.ruleset == ruleset then b:Disable()
+        else b:Enable() end
+    end
     self.results = M.Find(FF.market, FF.settings, GetMoney())
     if reset then self.page = 1 end
     self:Render()
@@ -208,8 +220,8 @@ function UI:Render()
         end
     end
     if #results == 0 then
-        self.empty:SetText(FF.market and FF.market.latest and
-            "No flips meet your current filters and available gold." or "Open the auction house, then run your first scan.")
+        self.empty:SetText(FF.marketIssue or (FF.market and FF.market.latest and
+            "No flips meet your current filters and available gold." or "Open the auction house, then run your first scan."))
         self.empty:Show()
     else self.empty:Hide() end
 end
@@ -218,7 +230,8 @@ function UI:Show()
     self:Build()
     self:Refresh(true)
     self.frame:Show()
-    if FF.status then self:SetStatus(FF.status)
+    if FF.marketIssue then self:SetStatus(FF.marketIssue)
+    elseif FF.status then self:SetStatus(FF.status)
     elseif FF.market and FF.market.latest then
         local age = math.max(0, math.floor((time() - FF.market.latest.at) / 60))
         self:SetStatus("Saved scan: " .. age .. " min old. Verify prices before buying.")

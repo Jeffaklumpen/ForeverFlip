@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, initially focused on trade goods.
 
-**Version 0.1.0-alpha — first in-game test required.** No automatic buying, posting or cancelling, no external data connection, and no account credentials.
+**Version 0.1.1-alpha — first in-game test required.** No automatic buying, posting or cancelling, no external data connection, and no account credentials.
 
 ## Install on Windows
 
@@ -17,18 +17,22 @@ If the addon is marked out of date, send the result of `/run print(GetBuildInfo(
 
 ## First test
 
-1. Log in and type `/fflip` or `/foreverflip`.
-2. Open a regular faction auctioneer and click **Scan Auction House** in ForeverFlip.
+1. Log in and open a regular faction auctioneer. Click **ForeverFlip** in the Auction House header, or the coin icon on the minimap / your OneForAll button collector. `/fflip` and `/foreverflip` still work.
+2. Select your ruleset (**Normal**, **PvP**, or **RP**) in ForeverFlip once per character, then click **Scan Auction House**. The client hides realm names, so they are not used; the selected ruleset, client region and faction keep separate histories. If region is unavailable, the history stays character-local. Data from the previous realm-key format is retained but not merged automatically.
 3. Wait for the scan to finish. If no results appear, lower the filters or increase max spend within your available gold; no results may also mean no qualifying flips exist.
 4. Hover over the rows to see total spend, current supply, the next price level and history. Clicking a row prints the purchase plan to chat. Search for the item manually in the Auction House and verify the current prices before buying.
 5. Repeat at least two more times after the server's full-scan cooldown (typically 15 minutes). Log out normally or use /reload so SavedVariables can be written. Restart and check that the history remains.
 
 For errors, run `/console scriptErrors 1` then `/reload`. Send a screenshot of the error, the scan status and `/run print(GetBuildInfo())`. If a full scan is blocked, we will test the Forever-compatible paginated API next.
 
+## Updating from 0.1.0
+
+Exit WoW or log out normally first to save your settings. Replace the old addon folder with the new inner ForeverFlip folder, keeping the WTF folder untouched. Open the game again. Select your ruleset once to initialize your market. The OneForAll compatibility uses LibDBIcon if available, otherwise a normal named Minimap button; external button collector behavior still needs in-game testing.
+
 ## What the alpha does
 
 - Manual full scans via C_AuctionHouse.ReplicateItems. No scan if the AH is closed. A local cooldown and timeout prevent repeated requests.
-- Saves trade-good price levels and a limited seven-day history (up to 64 observations per item), separated by realm and faction.
+- Saves trade-good price levels and a limited seven-day history (up to 64 observations per item), separated by client region, chosen ruleset and faction.
 - Finds the cheapest complete price tier and the gap to the next tier. Suggested sell price is one copper below the next tier, capped at the median previous cheapest price once at least three history samples exist.
 - Calculates estimated net profit after an editable sale fee (default 5%, an assumption). Deposits, auction competition and unsold stock are not included. Unit buy prices are rounded up to whole copper, making cost estimates conservative.
 - Filters by ROI, net profit, per-item spend and quantity. Opportunities are ranked by estimated total net profit, with the character's current available gold as a further cap.

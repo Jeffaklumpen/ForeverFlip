@@ -4,6 +4,8 @@ local frame = CreateFrame("Frame")
 local scan
 local ahOpen = false
 local lastAttempt = 0
+local auctionButton, minimapButton
+local openedFromAH = false
 
 local defaults = { minROI = 20, minProfit = 1000, maxSpend = 100000,
     maxUnits = 100, feePct = 5 }
@@ -25,19 +27,140 @@ local function initialize()
     for key, value in pairs(defaults) do
         if type(db.settings[key]) ~= "number" then db.settings[key] = value end
     end
-    db.schema = 1
-    FF.db, FF.settings = db, db.settings
+    db.schema = 2
+    if type(ForeverFlipCharacterDB) ~= "table" then ForeverFlipCharacterDB = {} end
+    local character = ForeverFlipCharacterDB
+    if type(character.markets) ~= "table" then character.markets = {} end
+    if not M.IsRuleset(character.ruleset) then character.ruleset = nil end
+    if type(db.minimap) ~= "table" then db.minimap = {} end
+    if type(db.minimap.minimapPos) ~= "number" then db.minimap.minimapPos = 225 end
+    FF.db, FF.settings, FF.character = db, db.settings, character
 end
 
 local function selectMarket()
     if not FF.db then initialize() end
-    local realm = (GetNormalizedRealmName and GetNormalizedRealmName()) or GetRealmName()
     local faction = UnitFactionGroup("player")
-    if not realm or realm == "" or not faction then return false end
-    local key = realm .. " / " .. faction
-    if not FF.db.markets[key] then FF.db.markets[key] = M.NewMarket() end
-    FF.marketKey, FF.market = key, FF.db.markets[key]
+    local region = GetCurrentRegion and GetCurrentRegion()
+    local key, label, hasRegion = M.MarketIdentity(region, FF.character.ruleset, faction)
+    if not key then
+        FF.marketKey, FF.market, FF.marketIssue = nil, nil, label
+        return false
+    end
+    local markets = hasRegion and FF.db.markets or FF.character.markets
+    if not markets[key] then markets[key] = M.NewMarket() end
+    FF.marketKey, FF.market, FF.marketIssue = label, markets[key], nil
     return true
+end
+
+function FF:SetRuleset(ruleset)
+    if scan then self:Print("Finish the scan before changing the market."); return end
+    if not M.IsRuleset(ruleset) then return end
+    if not FF.db then initialize() end
+    FF.character.ruleset = ruleset
+    if selectMarket() then
+        if FF.market.latest then
+            local age = math.max(0, math.floor((time() - FF.market.latest.at) / 60))
+            self:SetStatus("Saved scan: " .. age .. " min old. Verify prices before buying.")
+        else
+            self:SetStatus("Market selected. Open an auctioneer and click Scan Auction House.")
+        end
+    else
+        self:SetStatus(FF.marketIssue)
+    end
+    UI:Refresh(true)
+end
+
+function FF:ToggleWindow(fromAH)
+    if not self.db then initialize() end
+    selectMarket()
+    if UI.frame and UI.frame:IsShown() then
+        UI.frame:Hide()
+        openedFromAH = false
+    else
+        openedFromAH = fromAH == true
+        UI:Show()
+    end
+end
+
+local function getAuctionFrame()
+    return AuctionHouseFrame or AuctionFrame
+end
+
+local function installAuctionButton()
+    local parent = getAuctionFrame()
+    if not parent then return false end
+    if not auctionButton then
+        auctionButton = CreateFrame("Button", "ForeverFlipAuctionButton", parent, "UIPanelButtonTemplate")
+        auctionButton:SetSize(112, 22)
+        -- Inside the header, just to the left of the standard close button.
+        auctionButton:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -34, -4)
+        auctionButton:SetText("ForeverFlip")
+        auctionButton:SetFrameLevel(parent:GetFrameLevel() + 10)
+        auctionButton:SetScript("OnClick", function() FF:ToggleWindow(true) end)
+        auctionButton:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("ForeverFlip")
+            GameTooltip:AddLine("Open the flip finder", 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        auctionButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+    auctionButton:Show()
+    return true
+end
+
+local icon = "Interface\\Icons\\INV_Misc_Coin_01"
+local function minimapTooltip(tooltip)
+    tooltip:AddLine("ForeverFlip", 1, 0.82, 0.35)
+    tooltip:AddLine("Left-click to open the flip finder.", 1, 1, 1)
+end
+
+local function installMinimapButton()
+    if minimapButton then return end
+    -- Prefer the standard broker/DBIcon integration if it is provided by
+    -- OneForAll or another installed addon. No hard dependency is needed.
+    if LibStub then
+        local brokerLib = LibStub("LibDataBroker-1.1", true)
+        local iconLib = LibStub("LibDBIcon-1.0", true)
+        if brokerLib and iconLib then
+            local ok, err = pcall(function()
+                local broker = brokerLib:NewDataObject("ForeverFlip", {
+                    type = "launcher",
+                    text = "ForeverFlip",
+                    label = "ForeverFlip",
+                    icon = icon,
+                    OnClick = function(_, mouseButton)
+                        if mouseButton == "LeftButton" then FF:ToggleWindow(false) end
+                    end,
+                    OnTooltipShow = minimapTooltip,
+                })
+                iconLib:Register("ForeverFlip", broker, FF.db.minimap)
+                minimapButton = true
+            end)
+            if ok then return end
+            FF:Print("Broker icon unavailable; using the standard minimap fallback.")
+        end
+    end
+    if not Minimap then return end
+    -- A named, regular Minimap child with a normal texture allows button
+    -- collectors to recognize it even if the broker libraries are absent.
+    local b = CreateFrame("Button", "ForeverFlipMinimapButton", Minimap)
+    b:SetSize(31, 31)
+    b:SetFrameStrata("MEDIUM")
+    b:SetFrameLevel(Minimap:GetFrameLevel() + 5)
+    b:SetNormalTexture(icon)
+    b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    b:SetPoint("CENTER", Minimap, "CENTER", -58, -58)
+    b:RegisterForClicks("LeftButtonUp")
+    b:SetScript("OnClick", function() FF:ToggleWindow(false) end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        minimapTooltip(GameTooltip)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:Show()
+    minimapButton = b
 end
 
 local function stop(message)
@@ -130,8 +253,12 @@ end
 
 function FF:StartScan()
     if scan then self:Print("A scan is already running."); return end
-    if not selectMarket() then self:SetStatus("Market is not ready yet."); return end
-    if not ahOpen then self:SetStatus("Open an auctioneer before scanning."); return end
+    if not selectMarket() then self:SetStatus(self.marketIssue); UI:Refresh(true); return end
+    local auctionFrame = getAuctionFrame()
+    if not ahOpen and not (auctionFrame and auctionFrame:IsShown()) then
+        self:SetStatus("Open an auctioneer before scanning.")
+        return
+    end
     if not C_AuctionHouse or type(C_AuctionHouse.ReplicateItems) ~= "function"
         or type(C_AuctionHouse.GetNumReplicateItems) ~= "function"
         or type(C_AuctionHouse.GetReplicateItemInfo) ~= "function" then
@@ -164,17 +291,35 @@ frame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 
 frame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
-        if (...) ~= ADDON then return end
-        initialize()
+        local loaded = ...
+        if loaded == ADDON then
+            initialize()
+            -- Register early for button collectors, then try at login if needed.
+            installMinimapButton()
+        elseif loaded == "Blizzard_AuctionHouseUI" and ahOpen then
+            installAuctionButton()
+        end
     elseif event == "PLAYER_LOGIN" then
         selectMarket()
-        FF:Print("Loaded. Type /fflip to open.")
+        installMinimapButton()
+        FF:Print("Loaded. Use the Auction House or minimap button, or /fflip.")
     elseif event == "AUCTION_HOUSE_SHOW" then
         ahOpen = true
-        FF:Print("Type /fflip to find auction flips.")
+        if not installAuctionButton() and C_Timer and C_Timer.After then
+            C_Timer.After(0.1, function()
+                if ahOpen then installAuctionButton() end
+            end)
+            C_Timer.After(0.5, function()
+                if ahOpen then installAuctionButton() end
+            end)
+        end
+        selectMarket()
+        UI:Refresh(true)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ahOpen = false
         if scan then stop("Auction house closed. Scan discarded.") end
+        if openedFromAH and UI.frame then UI.frame:Hide() end
+        openedFromAH = false
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" and scan and scan.phase == "waiting" then
         scan.phase, scan.readyAt = "settling", GetTime() + 0.8
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" and scan and scan.phase == "settling" then
@@ -207,9 +352,4 @@ end)
 
 SLASH_FOREVERFLIP1 = "/fflip"
 SLASH_FOREVERFLIP2 = "/foreverflip"
-SlashCmdList.FOREVERFLIP = function()
-    if not FF.db then initialize() end
-    selectMarket()
-    if UI.frame and UI.frame:IsShown() then UI.frame:Hide()
-    else UI:Show() end
-end
+SlashCmdList.FOREVERFLIP = function() FF:ToggleWindow(false) end

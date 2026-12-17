@@ -5,6 +5,20 @@ local M = FF.Market
 local function equal(actual, expected)
     assert(actual == expected, tostring(actual) .. " ~= " .. tostring(expected))
 end
+-- Realm names are intentionally not needed. Explicit rulesets separate data.
+local key, label, hasRegion = M.MarketIdentity(3, "Normal", "Horde")
+equal(key, "Forever:3:Normal:Horde")
+equal(label, "EU / Normal / Horde")
+equal(hasRegion, true)
+assert(M.MarketIdentity(3, "PvP", "Horde") ~= key)
+assert(M.MarketIdentity(3, "Normal", "Alliance") ~= key)
+assert(M.MarketIdentity(1, "Normal", "Horde") ~= key)
+equal(M.MarketIdentity(3, nil, "Horde"), nil)
+equal(M.MarketIdentity(3, "Normal", nil), nil)
+local unknownKey, unknownLabel, known = M.MarketIdentity(nil, "Normal", "Horde")
+equal(unknownKey, "Forever:0:Normal:Horde")
+equal(unknownLabel, "Unknown region / Normal / Horde")
+equal(known, false)
 local function book(low, qty, nextPrice, nextQty)
     local b = {}
     M.Add(b, 1, "Test Ore", qty, low * qty)
