@@ -4,7 +4,6 @@ local frame = CreateFrame("Frame")
 local scan
 local ahOpen = false
 local lastAttempt = 0
-local auctionButton, minimapButton
 local openedFromAH = false
 
 local defaults = { minROI = 20, minProfit = 1000, maxSpend = 100000,
@@ -84,83 +83,6 @@ end
 
 local function getAuctionFrame()
     return AuctionHouseFrame or AuctionFrame
-end
-
-local function installAuctionButton()
-    local parent = getAuctionFrame()
-    if not parent then return false end
-    if not auctionButton then
-        auctionButton = CreateFrame("Button", "ForeverFlipAuctionButton", parent, "UIPanelButtonTemplate")
-        auctionButton:SetSize(112, 22)
-        -- Inside the header, just to the left of the standard close button.
-        auctionButton:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -34, -4)
-        auctionButton:SetText("ForeverFlip")
-        auctionButton:SetFrameLevel(parent:GetFrameLevel() + 10)
-        auctionButton:SetScript("OnClick", function() FF:ToggleWindow(true) end)
-        auctionButton:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("ForeverFlip")
-            GameTooltip:AddLine("Open the flip finder", 1, 1, 1)
-            GameTooltip:Show()
-        end)
-        auctionButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    end
-    auctionButton:Show()
-    return true
-end
-
-local icon = "Interface\\Icons\\INV_Misc_Coin_01"
-local function minimapTooltip(tooltip)
-    tooltip:AddLine("ForeverFlip", 1, 0.82, 0.35)
-    tooltip:AddLine("Left-click to open the flip finder.", 1, 1, 1)
-end
-
-local function installMinimapButton()
-    if minimapButton then return end
-    -- Prefer the standard broker/DBIcon integration if it is provided by
-    -- OneForAll or another installed addon. No hard dependency is needed.
-    if LibStub then
-        local brokerLib = LibStub("LibDataBroker-1.1", true)
-        local iconLib = LibStub("LibDBIcon-1.0", true)
-        if brokerLib and iconLib then
-            local ok, err = pcall(function()
-                local broker = brokerLib:NewDataObject("ForeverFlip", {
-                    type = "launcher",
-                    text = "ForeverFlip",
-                    label = "ForeverFlip",
-                    icon = icon,
-                    OnClick = function(_, mouseButton)
-                        if mouseButton == "LeftButton" then FF:ToggleWindow(false) end
-                    end,
-                    OnTooltipShow = minimapTooltip,
-                })
-                iconLib:Register("ForeverFlip", broker, FF.db.minimap)
-                minimapButton = true
-            end)
-            if ok then return end
-            FF:Print("Broker icon unavailable; using the standard minimap fallback.")
-        end
-    end
-    if not Minimap then return end
-    -- A named, regular Minimap child with a normal texture allows button
-    -- collectors to recognize it even if the broker libraries are absent.
-    local b = CreateFrame("Button", "ForeverFlipMinimapButton", Minimap)
-    b:SetSize(31, 31)
-    b:SetFrameStrata("MEDIUM")
-    b:SetFrameLevel(Minimap:GetFrameLevel() + 5)
-    b:SetNormalTexture(icon)
-    b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-    b:SetPoint("CENTER", Minimap, "CENTER", -58, -58)
-    b:RegisterForClicks("LeftButtonUp")
-    b:SetScript("OnClick", function() FF:ToggleWindow(false) end)
-    b:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        minimapTooltip(GameTooltip)
-        GameTooltip:Show()
-    end)
-    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    b:Show()
-    minimapButton = b
 end
 
 local function stop(message)
@@ -291,28 +213,12 @@ frame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 
 frame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
-        local loaded = ...
-        if loaded == ADDON then
-            initialize()
-            -- Register early for button collectors, then try at login if needed.
-            installMinimapButton()
-        elseif loaded == "Blizzard_AuctionHouseUI" and ahOpen then
-            installAuctionButton()
-        end
+        if (...) == ADDON then initialize() end
     elseif event == "PLAYER_LOGIN" then
         selectMarket()
-        installMinimapButton()
         FF:Print("Loaded. Use the Auction House or minimap button, or /fflip.")
     elseif event == "AUCTION_HOUSE_SHOW" then
         ahOpen = true
-        if not installAuctionButton() and C_Timer and C_Timer.After then
-            C_Timer.After(0.1, function()
-                if ahOpen then installAuctionButton() end
-            end)
-            C_Timer.After(0.5, function()
-                if ahOpen then installAuctionButton() end
-            end)
-        end
         selectMarket()
         UI:Refresh(true)
     elseif event == "AUCTION_HOUSE_CLOSED" then
@@ -352,4 +258,8 @@ end)
 
 SLASH_FOREVERFLIP1 = "/fflip"
 SLASH_FOREVERFLIP2 = "/foreverflip"
-SlashCmdList.FOREVERFLIP = function() FF:ToggleWindow(false) end
+SlashCmdList.FOREVERFLIP = function(input)
+    local command = (input or ""):match("^%s*(.-)%s*$"):lower()
+    if command == "debug" and FF.Launchers then FF.Launchers:Debug(); return end
+    FF:ToggleWindow(false)
+end

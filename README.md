@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, initially focused on trade goods.
 
-**Version 0.1.1-alpha — first in-game test required.** No automatic buying, posting or cancelling, no external data connection, and no account credentials.
+**Version 0.1.2-alpha — first in-game test required.** No automatic buying, posting or cancelling, no external data connection, and no account credentials.
 
 ## Install on Windows
 
@@ -10,14 +10,14 @@ An experimental Auction House flip finder for World of Warcraft: Forever, initia
 2. Open the extracted repository folder (usually ForeverFlip-main).
 3. Copy the inner **ForeverFlip** folder containing ForeverFlip.toc into your WoW Forever AddOns folder, usually:
    `World of Warcraft\_forever_\Interface\AddOns\ForeverFlip\`
-4. Check the final paths: `AddOns\ForeverFlip\ForeverFlip.toc`, `Market.lua`, `UI.lua`, `Scanner.lua` must be together.
+4. Check the final paths: `AddOns\ForeverFlip\ForeverFlip.toc`, `Market.lua`, `UI.lua`, `Scanner.lua`, `Launchers.lua` must be together.
 5. Restart WoW completely for a new addon folder. Enable ForeverFlip in the AddOns menu if needed.
 
 If the addon is marked out of date, send the result of `/run print(GetBuildInfo())`. The current TOC includes 16001 and 16002; support for those builds has not been verified in-game yet.
 
 ## First test
 
-1. Log in and open a regular faction auctioneer. Click **ForeverFlip** in the Auction House header, or the coin icon on the minimap / your OneForAll button collector. `/fflip` and `/foreverflip` still work.
+1. Log in and open a regular faction auctioneer. Click **ForeverFlip** in the bottom bar of the Auction House, or the coin icon on the minimap / your OneForAll button collector. `/fflip` and `/foreverflip` still work.
 2. Select your ruleset (**Normal**, **PvP**, or **RP**) in ForeverFlip once per character, then click **Scan Auction House**. The client hides realm names, so they are not used; the selected ruleset, client region and faction keep separate histories. If region is unavailable, the history stays character-local. Data from the previous realm-key format is retained but not merged automatically.
 3. Wait for the scan to finish. If no results appear, lower the filters or increase max spend within your available gold; no results may also mean no qualifying flips exist.
 4. Hover over the rows to see total spend, current supply, the next price level and history. Clicking a row prints the purchase plan to chat. Search for the item manually in the Auction House and verify the current prices before buying.
@@ -27,7 +27,7 @@ For errors, run `/console scriptErrors 1` then `/reload`. Send a screenshot of t
 
 ## Updating from 0.1.0
 
-Exit WoW or log out normally first to save your settings. Replace the old addon folder with the new inner ForeverFlip folder, keeping the WTF folder untouched. Open the game again. Select your ruleset once to initialize your market. The OneForAll compatibility uses LibDBIcon if available, otherwise a normal named Minimap button; external button collector behavior still needs in-game testing.
+Exit WoW or log out normally first to save your settings. Replace the old addon folder with the new inner ForeverFlip folder, keeping the WTF folder untouched. Open the game again. Select your ruleset once to initialize your market. The native minimap button has the name ForeverFlipMinimapButton and a visible FF label, specifically for minimap-frame collectors such as OneForAll - Forever. The auction launcher is anchored to the bottom bar. Both launchers are independent of the market scanner. If missing, open the Auction House and type /fflip debug: it prints frame names, visibility, parents and any launcher errors. External collector behavior still needs in-game testing.
 
 ## What the alpha does
 

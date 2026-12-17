@@ -150,7 +150,7 @@ function UI:Build()
         UI.page = math.min(UI.pages or 1, (UI.page or 1) + 1); UI:Render()
     end)
     text(f, "Activity = removed listings, not confirmed sales. Profit excludes deposits. No automatic purchases.", 20, -505, 960)
-    text(f, "0.1.1-alpha  |  Trade goods only  |  Use the auction house to verify live prices.", 20, -524, 900)
+    text(f, "0.1.2-alpha  |  Trade goods only  |  Use the auction house to verify live prices.", 20, -524, 900)
     self.page = 1
     f:Hide()
 end
