@@ -58,6 +58,57 @@ local function hookQueries()
         end) end
     end
 end
+-- Observe the native user's buyout; do not invoke or replace protected
+-- functions. Unlike the safety guard, the purchase journal survives closing
+-- the review so additional copies bought in WoW are still recorded.
+B.itemRequests={}
+B.interested={}
+local function purchaseItem(id)
+    local p=L:HasOpenItem(id)
+    return B.interested[id] or (p and {id=id,name=p.name,icon=p.icon})
+end
+function B:ObserveItemBid(auctionID,amount)
+    local h=house()
+    local f=h and h.ItemBuyFrame
+    local k=f and f:IsShown() and f.itemKey
+    if not k or type(k.itemID)~="number" or (k.itemSuffix or 0)~=0 then return end
+    local op=purchaseItem(k.itemID)
+    if not op then return end
+    local r=f.ItemList and f.ItemList.GetSelectedEntry and f.ItemList:GetSelectedEntry()
+    if not r or r.auctionID~=auctionID then
+        r=nil
+        local C=C_AuctionHouse
+        if not C.GetNumItemSearchResults or not C.GetItemSearchResultInfo then return end
+        for i=1,C.GetNumItemSearchResults(k) do
+            local row=C.GetItemSearchResultInfo(k,i)
+            if row and row.auctionID==auctionID then r=row; break end
+        end
+    end
+    if not r or not keyEquals(r.itemKey,k) or r.buyoutAmount~=amount or r.containsOwnerItem or r.containsAccountItem then return end
+    local _,_,qty,cost=M.DetailPrice(r,k.itemID,false)
+    if qty and cost==amount then self.itemRequests[auctionID]={op=op,qty=qty,cost=cost,at=GetTime()} end
+    for id,q in pairs(self.itemRequests) do if GetTime()-q.at>120 then self.itemRequests[id]=nil end end
+end
+function B:ObserveCommodityConfirm(id,qty)
+    local q=self.observedQuote
+    if q and q.op.id==id and q.qty==qty and GetTime()-q.at<=30 then
+        self.commodityRequest=q; self.observedQuote=nil
+    end
+end
+local function hookPurchases()
+    if B.purchaseHooked or not hooksecurefunc or not C_AuctionHouse then return end
+    B.purchaseHooked=true
+    if type(C_AuctionHouse.PlaceBid)=="function" then
+        pcall(hooksecurefunc,C_AuctionHouse,"PlaceBid",function(id,amount)
+            pcall(B.ObserveItemBid,B,id,amount)
+        end)
+    end
+    if type(C_AuctionHouse.ConfirmCommoditiesPurchase)=="function" then
+        pcall(hooksecurefunc,C_AuctionHouse,"ConfirmCommoditiesPurchase",function(id,qty)
+            pcall(B.ObserveCommodityConfirm,B,id,qty)
+        end)
+    end
+end
 function B:Start(op,direct)
     if self.active then self:Cancel() end
     self.nativeSummary=nil
@@ -69,7 +120,8 @@ function B:Start(op,direct)
     if not C_AuctionHouse or not C_AuctionHouse.MakeItemKey or not C_AuctionHouse.SendSearchQuery then
         self:End("Auction searches unavailable."); return false
     end
-    hookQueries()
+    hookQueries(); hookPurchases()
+    self.interested[op.id]=op
     local key=C_AuctionHouse.MakeItemKey(op.id)
     self.active={op=op,key=key,phase="searchSend",at=GetTime(),direct=direct==true}
     self.message="Checking live listings..."
@@ -283,11 +335,38 @@ function B:Tick()
     end
 end
 for event in pairs(searchEvents) do pcall(frame.RegisterEvent,frame,event) end
-for _,event in ipairs({"AUCTION_HOUSE_CLOSED","COMMODITY_PRICE_UPDATED","COMMODITY_PRICE_UNAVAILABLE",
+for _,event in ipairs({"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","COMMODITY_PRICE_UPDATED","COMMODITY_PRICE_UNAVAILABLE",
     "COMMODITY_PURCHASE_FAILED","COMMODITY_PURCHASED","AUCTION_HOUSE_PURCHASE_COMPLETED",
     "ADDON_ACTION_BLOCKED"}) do pcall(frame.RegisterEvent,frame,event) end
 frame:SetScript("OnEvent",function(_,event,a,b)
     local s=B.active
+    if event=="AUCTION_HOUSE_SHOW" then hookPurchases(); return end
+    if event=="COMMODITY_PRICE_UPDATED" then
+        local h=house(); local d=h and h.BuyDialog
+        local op=d and d:IsShown() and purchaseItem(d.itemID)
+        if op and type(d.quantity)=="number" and d.quantity>0 and type(b)=="number" and b>0 then
+            B.observedQuote={op=op,qty=d.quantity,cost=b,at=GetTime()}
+        else B.observedQuote=nil end
+    elseif event=="COMMODITY_PURCHASE_FAILED" or event=="COMMODITY_PRICE_UNAVAILABLE" then
+        B.observedQuote=nil; B.commodityRequest=nil
+    elseif event=="AUCTION_HOUSE_PURCHASE_COMPLETED" then
+        local q=B.itemRequests[a]; B.itemRequests[a]=nil
+        if q and GetTime()-q.at<=120 then
+            local lot=L:ConfirmedPurchase(q.op,q.qty,q.cost,"item",a)
+            if s and s.op.id==q.op.id then B:End(lot and ("Bought "..q.qty..". Saved in My Flips.") or "Purchase already recorded.")
+            else notify() end
+            return
+        end
+    elseif event=="COMMODITY_PURCHASED" then
+        local q=B.commodityRequest
+        B.commodityRequest=nil; B.observedQuote=nil
+        if q and q.op.id==a and q.qty==b and GetTime()-q.at<=120 then
+            local lot=L:ConfirmedPurchase(q.op,q.qty,q.cost,"commodity")
+            if s and s.op.id==a then B:End(lot and ("Bought "..b.." units. Saved in My Flips.") or "Purchase confirmed.")
+            else notify() end
+            return
+        end
+    end
     if not s then return end
     if event=="AUCTION_HOUSE_CLOSED" then
         B:End("Auction House closed.")
@@ -321,15 +400,13 @@ frame:SetScript("OnEvent",function(_,event,a,b)
     elseif s.phase=="native" and event=="COMMODITY_PURCHASED" and s.kind=="commodity" and a==s.op.id then
         local q=s.quote
         if not s.badQuote and q and b==q.qty then
-            local id=L:Begin(s.op,b,q.total,"commodity")
-            local lot=id and L:Confirm(id)
+            local lot=L:ConfirmedPurchase(s.op,b,q.total,"commodity")
             B:End(lot and ("Bought "..b.." units. Saved in My Flips.") or "Purchase confirmed; ledger unavailable.")
         else B:End("Purchase received without a matching verified quote. Check your mail manually.") end
     elseif s.phase=="native" and s.kind=="item" and event=="AUCTION_HOUSE_PURCHASE_COMPLETED" then
         local plan=B.nativeSummary
         if plan and plan.stack and a==plan.stack.id then
-            local id=L:Begin(s.op,plan.qty,plan.cost,"item",a)
-            local lot=id and L:Confirm(id)
+            local lot=L:ConfirmedPurchase(s.op,plan.qty,plan.cost,"item",a)
             B:End(lot and ("Bought "..plan.qty.." units. Saved in My Flips.") or "Purchase confirmed; ledger unavailable.")
         end
     end

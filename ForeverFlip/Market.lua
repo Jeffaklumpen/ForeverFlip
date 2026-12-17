@@ -361,8 +361,7 @@ function M.Find(market, settings, money)
             local net = netUnit * qty
             local roi = 100 * net / cost
             if plausible and cost <= cap
-                and net > 0 and net >= (settings.minProfit or 1000)
-                and roi >= (settings.minROI or 20) then
+                and net > 0 and net >= (settings.minProfit or 1000) then
                 local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
                 local result = {
                     id = id, name = M.DisplayName(item.name, id), icon = item.icon,

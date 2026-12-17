@@ -6,7 +6,7 @@ local ahOpen = false
 local lastAttempt = 0
 local openedFromAH = false
 
-local defaults = { minROI = 20, minProfit = 1000, maxSpend = 100000, minSold = 0 }
+local defaults = { minProfit = 1000, maxSpend = 100000, minSold = 0 }
 
 function FF:Print(message)
     print("|cffffcd70ForeverFlip|r: " .. tostring(message))
@@ -26,10 +26,10 @@ local function initialize()
         if type(db.settings[key]) ~= "number" then db.settings[key] = value end
     end
     -- The fee is now fixed for the faction auction house; max spend is the only quantity limit.
-    db.settings.maxUnits, db.settings.feePct = nil, nil
+    db.settings.maxUnits, db.settings.feePct, db.settings.minROI = nil, nil, nil
     db.settings.categories = M.NormalizeCategories(db.settings.categories, db.settings.category)
     db.settings.category = nil
-    if not M.SORT_KEYS[db.settings.sortKey] then db.settings.sortKey = "net" end
+    if db.settings.sortKey=="roi" or not M.SORT_KEYS[db.settings.sortKey] then db.settings.sortKey = "net" end
     if type(db.settings.sortAscending) ~= "boolean" then db.settings.sortAscending = false end
     if type(ForeverFlipCharacterDB) ~= "table" then ForeverFlipCharacterDB = {} end
     local character = ForeverFlipCharacterDB

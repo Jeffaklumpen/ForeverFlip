@@ -50,7 +50,8 @@ function D:Enrich(op,item,key,now)
     d.priceRisk=d.avg and op.sell>d.avg*1.25 or false
     d.label=d.priceRisk and "Price risk" or (d.marketHours<=6 and "Fast" or (d.marketHours<=24 and "Medium" or "Slow"))
     local liquidity=1/(1+d.marketHours/24)
-    local margin=math.min(1,math.max(0,op.roi/80))
+    local profit=math.max(0,op.net or 0)
+    local margin=profit/(profit+10000) -- absolute estimated gold profit; one gold is the midpoint
     local coverage=d.hours/24
     local confidence=d.nc and .7 or 1
     local score=math.floor(100*(.65*liquidity+.20*margin+.15*coverage)*confidence+.5)

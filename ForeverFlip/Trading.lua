@@ -68,7 +68,7 @@ function T.Plan(op,rows,settings,funds)
             if netEach<=unit then stopped="The remaining listings leave no profitable price gap."
             elseif not op.historyBased and (sell>prices[1]*2 or support<math.max(2,math.ceil(qty*0.25))) then
                 stopped="The live comparison price is too weak."
-            elseif net<(settings.minProfit or 1000) or roi<(settings.minROI or 20) then
+            elseif net<(settings.minProfit or 1000) then
                 stopped="Live stock no longer meets your profit filters."
             else
                 if not best or net>best.net then
@@ -125,6 +125,29 @@ function L:Confirm(id)
     p.soldQty,p.proceeds,p.lostFees=0,0,0
     p.sales,p.auctions={},{}
     table.insert(d.lots,1,p)
+    return p
+end
+function L:HasOpenItem(itemID)
+    local d=self:DB()
+    if not d then return end
+    for _,p in ipairs(d.lots) do
+        if p.itemID==itemID and self:Remaining(p)>0 then return p end
+    end
+end
+function L:ConfirmedPurchase(op,qty,cost,kind,auctionID)
+    local d=self:DB()
+    if not d then return end
+    if kind=="item" and auctionID then
+        for _,p in ipairs(d.lots) do
+            if p.kind=="item" and p.auctionID==auctionID then return nil end
+        end
+    end
+    local id=self:Begin(op,qty,cost,kind,auctionID)
+    return id and self:Confirm(id)
+end
+function L:AddManualPurchase(op,qty,cost)
+    local p=self:ConfirmedPurchase(op,qty,cost,"manual")
+    if p then p.manualConfirmation=true; self:SyncOwned(false) end
     return p
 end
 function L:Fail(id,uncertain)
@@ -185,7 +208,7 @@ function L:Link(p,row)
     if not p or not row or not positive(row.auctionID) or not positive(row.quantity)
         or not row.itemKey or row.itemKey.itemID~=p.itemID or (row.itemKey.itemSuffix or 0)~=0
         or row.status~=0 or row.quantity>self:AvailableToLink(p) or self:FindAuction(row.auctionID) then return false end
-    p.auctions[#p.auctions+1]={id=row.auctionID,qty=row.quantity,originalQty=row.quantity,status="Listed",at=time()}
+    p.auctions[#p.auctions+1]={id=row.auctionID,qty=row.quantity,originalQty=row.quantity,status="Listed",at=time(),buyout=row.buyoutAmount}
     return true
 end
 function L:AuctionStatus(id,status)
@@ -194,6 +217,10 @@ function L:AuctionStatus(id,status)
     -- Do not let a stale owned list reverse a terminal event.
     if a.status=="Cancelled" or a.status=="Expired" or a.status=="Returned (manual)" or a.status=="Sold - record proceeds" then return false end
     a.status=status
+    local d=self:DB()
+    if status~="Listed" and d and d.owned then
+        for i=#d.owned.rows,1,-1 do if d.owned.rows[i].id==id then table.remove(d.owned.rows,i) end end
+    end
     return true
 end
 function L:ReconcileAuction(p,id,net,fee,qty)
@@ -207,9 +234,114 @@ function L:ReconcileAuction(p,id,net,fee,qty)
     return true
 end
 function L:OwnedRows()
-    if not C_AuctionHouse or type(C_AuctionHouse.GetOwnedAuctions)~="function" then return {} end
+    if not C_AuctionHouse or type(C_AuctionHouse.GetOwnedAuctions)~="function" then return {},false end
     local ok,rows=pcall(C_AuctionHouse.GetOwnedAuctions)
-    return ok and type(rows)=="table" and rows or {}
+    if not ok or type(rows)~="table" then return {},false end
+    return rows,true
+end
+-- Snapshot owned rows independently from the purchase guard. Old snapshots
+-- are kept when the AH is closed; absence is not proof of a sale.
+function L:SyncOwned(authoritative)
+    local d=self:DB()
+    if not d then return false end
+    local rows,ok=self:OwnedRows()
+    if not ok then return false end
+    if C_AuctionHouse.HasFullOwnedAuctionResults then
+        local valid,complete=pcall(C_AuctionHouse.HasFullOwnedAuctionResults)
+        if not valid or not complete then return false end
+    end
+    if not authoritative and #rows==0 then return false end
+    local byItem,owned={},{}
+    for _,r in ipairs(rows) do
+        if positive(r.auctionID) and positive(r.quantity) and r.itemKey and positive(r.itemKey.itemID)
+            and (r.itemKey.itemSuffix or 0)==0 and (r.itemKey.battlePetSpeciesID or 0)==0 then
+            local id=r.itemKey.itemID
+            local p,a=self:FindAuction(r.auctionID)
+            if a then
+                if positive(r.buyoutAmount) then a.buyout=r.buyoutAmount end
+                if r.status==1 then self:AuctionStatus(r.auctionID,"Sold - record proceeds") end
+            end
+            if r.status==0 then
+                owned[#owned+1]={id=r.auctionID,itemID=id,qty=r.quantity,buyout=r.buyoutAmount}
+                byItem[id]=byItem[id] or {}; byItem[id][#byItem[id]+1]=r
+            end
+        end
+    end
+    d.owned={at=time(),rows=owned}
+    -- Match by item ID, oldest purchased stock first. Never allocate more
+    -- than the recorded remaining stock, or arbitrarily split one auction
+    -- between purchase lots. If extra native stock exists, show it separately.
+    for id,items in pairs(byItem) do
+        local lots,capacity,unlinked={},0,0
+        for i=#d.lots,1,-1 do
+            local p=d.lots[i]
+            if p.itemID==id and self:Remaining(p)>0 then
+                lots[#lots+1]=p; capacity=capacity+self:AvailableToLink(p)
+            end
+        end
+        for _,r in ipairs(items) do if not self:FindAuction(r.auctionID) then unlinked=unlinked+r.quantity end end
+        if unlinked<=capacity then
+            table.sort(items,function(a,b) return a.auctionID<b.auctionID end)
+            for _,r in ipairs(items) do
+                if not self:FindAuction(r.auctionID) then
+                    for _,p in ipairs(lots) do
+                        if self:Link(p,r) then break end
+                    end
+                end
+            end
+        end
+    end
+    return true
+end
+function L:OwnedSummary(itemID)
+    local d=self:DB(); local snap=d and d.owned
+    local s={qty=0,count=0,known=snap~=nil,at=snap and snap.at}
+    for _,r in ipairs(snap and snap.rows or {}) do
+        if r.itemID==itemID then
+            s.qty=s.qty+r.qty; s.count=s.count+1
+            if positive(r.buyout) then
+                -- OwnedAuctionInfo buyout is the buyout for the actual auction.
+                local unit=r.buyout/r.qty
+                s.min=math.min(s.min or unit,unit); s.max=math.max(s.max or unit,unit)
+            else s.noPrice=true end
+        end
+    end
+    return s
+end
+function L:Groups()
+    local d=self:DB(); local list,byID={},{}
+    for _,p in ipairs(d and d.lots or {}) do
+        local g=byID[p.itemID]
+        if not g then
+            g={itemID=p.itemID,name=p.name,icon=p.icon,at=p.at,lots={},qty=0,cost=0,sold=0,proceeds=0,profit=0,remaining=0}
+            byID[p.itemID]=g; list[#list+1]=g
+        end
+        g.lots[#g.lots+1]=p
+        g.qty=g.qty+p.qty; g.cost=g.cost+p.cost; g.sold=g.sold+(p.soldQty or 0)
+        g.proceeds=g.proceeds+(p.proceeds or 0); g.profit=g.profit+self:Realized(p)
+        g.remaining=g.remaining+self:Remaining(p)
+    end
+    for _,g in ipairs(list) do
+        g.owned=self:OwnedSummary(g.itemID)
+        g.missing=math.max(0,g.owned.qty-g.remaining)
+        g.status=g.missing>0 and (g.missing.." not tracked") or (g.owned.qty>0 and "Listed" or
+            (g.remaining==0 and "Sold" or (g.owned.known and "In stock" or "Not checked")))
+        if g.missing==0 then
+            local check,listed,returned=false,false,false
+            for _,p in ipairs(g.lots) do
+                local st=self:Status(p)
+                if st=="Needs review" then check=true end
+                if st=="Listed" then listed=true end
+                if st=="Cancelled" or st=="Expired" or st=="Returned (manual)" then returned=true end
+            end
+            if check then g.status="Check sales"
+            elseif g.remaining>0 and g.owned.qty==0 then
+                if listed then g.status="Check listings"
+                elseif returned then g.status="Returned" end
+            end
+        end
+    end
+    return list
 end
 function L:Candidates(p)
     local result={}
@@ -264,9 +396,7 @@ f:SetScript("OnEvent",function(_,event,a,b,c)
         if a==4 then changed=L:AuctionStatus(c,"Sold - record proceeds")
         elseif a==5 then changed=L:AuctionStatus(c,"Expired") end
     elseif event=="OWNED_AUCTIONS_UPDATED" then
-        for _,r in ipairs(L:OwnedRows()) do
-            if r.status==1 and positive(r.auctionID) then changed=L:AuctionStatus(r.auctionID,"Sold - record proceeds") or changed end
-        end
+        changed=L:SyncOwned(true)
         -- Missing from the owned list is NOT proof of sale or cancellation.
     end
     if changed or event=="OWNED_AUCTIONS_UPDATED" then refresh() end

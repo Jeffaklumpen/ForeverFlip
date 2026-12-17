@@ -287,7 +287,6 @@ function UI:BuildTradeTooltip()
     local gain=panel(f,14,-67,342,59,C.surface,C.gold)
     text(gain,"Estimated net profit",12,-8,210,13,C.muted)
     f.net=text(gain,"",12,-25,220,23,C.green)
-    f.roi=text(gain,"",232,-23,98,19,C.green,"RIGHT")
     text(f,"BUY",16,-141,150,13,C.goldBright)
     f.quantity=tooltipValue(f,"Quantity", -160)
     f.buy=tooltipValue(f,"Buy each", -181)
@@ -317,7 +316,6 @@ function UI:ShowTradeTooltip(row)
     f.itemIcon:SetTexture(icon)
     f.itemMeta:SetText(r.category.."  |  "..(r.historyBased and (r.samples.." price scans") or "Early estimate"))
     f.net:SetText("+"..money(r.net))
-    f.roi:SetText(string.format("%.0f%%",r.roi))
     f.quantity:SetText(tostring(r.units).." units")
     f.buy:SetText(money(r.buy))
     f.cost:SetText(money(r.cost))
@@ -455,21 +453,19 @@ function UI:Build()
     self.goldMetric=metric(discover,776,-148,245,"Available gold",money(GetMoney()),C.goldBright,"Gold")
 
     local s=FF.settings
-    self.budget=edit(discover,"Max spend / flip",273,-276,139,M.MoneyInput(s.maxSpend),
+    self.budget=edit(discover,"Max spend / flip",273,-276,168,M.MoneyInput(s.maxSpend),
         {"Maximum total cost of one flip.","Examples: 2g, 50s, 1g 25s. A bare number means gold."})
-    self.profit=edit(discover,"Minimum profit",425,-276,139,M.MoneyInput(s.minProfit),
+    self.profit=edit(discover,"Minimum profit",461,-276,168,M.MoneyInput(s.minProfit),
         {"Minimum estimated total net profit.","Examples: 50s, 2g, 1g 25s. A bare number means silver."})
-    self.roi=edit(discover,"Minimum return %",577,-276,139,s.minROI,
-        {"Estimated net profit divided by total purchase cost.","25% means a 1g purchase should earn at least 25s."})
-    self.minSold=edit(discover,"Min sold / day",729,-276,139,s.minSold or 0,
+    self.minSold=edit(discover,"Min sold / day",649,-276,168,s.minSold or 0,
         {"Estimated market units sold per day (not your sales).","Enter 0 to show all items, or e.g. 10 to only show items with at least 10 estimated sales per day."})
-    button(discover,"Apply filters",882,-274,139,42,function() UI:Apply() end,true)
+    button(discover,"Apply filters",842,-274,179,42,function() UI:Apply() end,true)
     self.demandStatus=text(discover,"",260,-323,405,12,C.muted)
     self.bestPicks=button(discover,"Best picks",671,-317,133,22,function()
         FF.settings.sortKey="flipScore"; FF.settings.sortAscending=false
         UI:Refresh(true)
     end)
-    tooltip(self.bestPicks,"Best picks",{"Ranks flips using estimated profit margin and sales demand. Items without demand data are ranked by estimated profit."})
+    tooltip(self.bestPicks,"Best picks",{"Ranks flips using estimated gold profit and sales demand. Items without demand data are ranked by estimated profit."})
     self.scanScope=text(discover,"",812,-323,203,12,C.muted,"RIGHT")
 
     local settingsPanel=panel(f,719,-88,330,141,C.surface,C.gold,"Ornate")
@@ -495,11 +491,10 @@ function UI:Build()
     local columns={
         {label="Item", x=10, w=216, key="name"},
         {label="Qty", x=230, w=39, key="units"},
-        {label="Total cost", x=271, w=88, key="cost"},
-        {label="Sell each", x=360, w=81, key="sell"},
-        {label="Est. profit", x=443, w=86, key="net"},
-        {label="Return", x=531, w=60, key="roi"},
-        {label="Sold/day", x=593, w=83, key="soldPerDay"},
+        {label="Total cost", x=271, w=100, key="cost"},
+        {label="Sell each", x=372, w=100, key="sell"},
+        {label="Est. profit", x=473, w=108, key="net"},
+        {label="Sold/day", x=582, w=94, key="soldPerDay"},
     }
     self.columns=columns
     local header=panel(tablePane,1,-1,759,44,C.surface,nil,"Card")
@@ -537,10 +532,9 @@ function UI:Build()
             local col=columns[j]
             row.cells[j]=text(row,"",col.x-2,-10,col.w-5,15,C.text)
         end
-        row.costEach=text(row,"",269,-30,86,12,C.muted)
-        row.activityHour=text(row,"",591,-30,79,11,C.muted)
+        row.costEach=text(row,"",269,-30,98,12,C.muted)
+        row.activityHour=text(row,"",580,-30,92,12,C.muted)
         row.cells[5]:SetTextColor(unpack(C.green))
-        row.cells[6]:SetTextColor(unpack(C.green))
         local function open(direct)
             local r=row.result
             if not r then return end
@@ -563,7 +557,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.1-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.2-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -582,20 +576,17 @@ end
 function UI:Apply()
     local budget = M.ParseMoney(self.budget:GetText(), "g")
     local profit = M.ParseMoney(self.profit:GetText(), "s")
-    local roi = tonumber((self.roi:GetText():gsub(",", ".")))
     local minSold = tonumber((self.minSold:GetText():gsub(",", ".")))
-    if not budget or not profit or not roi or roi < 0 or roi > 10000 or roi ~= roi or not minSold or minSold<0 or minSold>1000000000 or minSold~=minSold then
-        FF:Print("Enter amounts like 1g 25s, 50s or 2g. Return and minimum sold/day must be non-negative numbers.")
+    if not budget or not profit or not minSold or minSold<0 or minSold>1000000000 or minSold~=minSold then
+        FF:Print("Enter amounts like 1g 25s, 50s or 2g. Minimum sold/day must be a non-negative number.")
         return false
     end
     local s = FF.settings
-    s.minROI, s.minProfit, s.maxSpend, s.minSold = roi, profit, budget, minSold
+    s.minProfit, s.maxSpend, s.minSold = profit, budget, minSold
     self.minSold:SetText(tostring(minSold))
     self.minSold:ClearFocus()
-    self.roi:SetText(tostring(s.minROI))
     self.profit:SetText(M.MoneyInput(s.minProfit))
     self.budget:SetText(M.MoneyInput(s.maxSpend))
-    self.roi:ClearFocus()
     self.profit:ClearFocus()
     self.budget:ClearFocus()
     self:Refresh(true)
@@ -723,10 +714,9 @@ function UI:Render()
             row.costEach:SetText(money(r.buy) .. " each")
             row.cells[4]:SetText(money(r.sell))
             row.cells[5]:SetText("+" .. money(r.net))
-            row.cells[6]:SetText(string.format("%.0f%%", r.roi))
             local outlook,tone=FF.Demand.Presentation(r)
-            row.cells[7]:SetText(r.demand and FF.Demand.Rate(r.soldPerDay) or "-")
-            row.cells[7]:SetTextColor(unpack(r.demand and C.text or C.muted))
+            row.cells[6]:SetText(r.demand and FF.Demand.Rate(r.soldPerDay) or "-")
+            row.cells[6]:SetTextColor(unpack(r.demand and C.text or C.muted))
             row.activityHour:SetText(outlook)
             row.activityHour:SetTextColor(unpack(C[tone] or C.muted))
             local selected=self.reviewOp and self.reviewOp.id==r.id
@@ -974,7 +964,7 @@ function UI:SwitchTab(tab)
         self:CloseReview()
         self:HideTradeTooltip()
         self.discover:Hide()
-        if self.ledgerPanel then self.ledgerPanel:Show(); self:RefreshLedger() end
+        if self.ledgerPanel then self.ledgerPanel:Show(); if FF.Ledger then FF.Ledger:SyncOwned(false) end; self:RefreshLedger() end
     else
         if self.ledgerPanel then self.ledgerPanel:Hide() end
         if self.ledgerDetail then self.ledgerDetail:Hide() end
@@ -986,16 +976,24 @@ function UI:BuildLedger(parent)
     local pane=panel(parent,15,-149,1330,630,C.root,C.line,"Table")
     self.ledgerPanel=pane
     self.ledgerStats={
-        metric(pane,12,-12,316,"Open flips","0",C.text,"Tag"),
-        metric(pane,340,-12,316,"Gold tied up","0s",C.goldBright,"Gold"),
+        metric(pane,12,-12,316,"Items remaining","0",C.text,"Tag"),
+        metric(pane,340,-12,316,"Recorded cost remaining","0s",C.goldBright,"Gold"),
         metric(pane,668,-12,316,"Realized profit","0s",C.green,"Profit"),
-        metric(pane,996,-12,322,"Closed flips","0",C.text,"Tag"),
+        metric(pane,996,-12,322,"Items sold","0",C.text,"Tag"),
     }
     text(pane,"My Flips",18,-115,400,23,C.goldBright,"LEFT",true)
-    self.ledgerPending=text(pane,"",455,-120,855,15,C.muted,"RIGHT")
+    self.ledgerPending=text(pane,"",340,-120,740,14,C.muted,"RIGHT")
+    self.ledgerSync=button(pane,"Refresh listings",1090,-110,228,33,function()
+        if FF:IsScanning() or (FF.Buy and FF.Buy.active) then FF:Print("Finish the current AH operation first."); return end
+        if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions and C_AuctionHouse.IsThrottledMessageSystemReady
+            and C_AuctionHouse.IsThrottledMessageSystemReady() and AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+            local ok=pcall(C_AuctionHouse.QueryOwnedAuctions,{{sortOrder=0,reverseSort=false}})
+            if not ok then FF:Print("Open the Auctions tab to load your listings.") end
+        else FF:Print("Open the Auction House Auctions tab to refresh listings.") end
+    end)
     local h=panel(pane,12,-151,1306,42,C.surface,nil,"Card")
-    local cols={{"Item",14,300},{"Bought",323,100},{"Total cost",429,156},{"Sold",591,88},
-        {"Net proceeds",685,150},{"Realized P/L",842,150},{"Status",998,290}}
+    local cols={{"Item",14,280},{"Bought",300,75},{"Total cost",378,120},{"Sold",501,65},
+        {"Listed",570,72},{"Listed each",646,169},{"Net proceeds",820,145},{"Profit",969,124},{"Status",1100,190}}
     for _,col in ipairs(cols) do text(h,col[1],col[2],-10,col[3],16,C.muted) end
     self.ledgerRows={}
     for i=1,7 do
@@ -1004,11 +1002,14 @@ function UI:BuildLedger(parent)
         local bg=row:CreateTexture(nil,"BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
         local hilite=row:CreateTexture(nil,"HIGHLIGHT"); hilite:SetAllPoints(); hilite:SetColorTexture(unpack(C.hover))
         row.icon=row:CreateTexture(nil,"ARTWORK"); row.icon:SetSize(39,39); row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",9,-6)
-        row.name=text(row,"",60,-7,248,17,C.text)
-        row.date=text(row,"",60,-29,248,13,C.muted)
+        row.name=text(row,"",60,-7,236,17,C.text)
+        row.date=text(row,"",60,-29,236,13,C.muted)
         row.values={}
         for j=2,#cols do row.values[j]=text(row,"",cols[j][2],-14,cols[j][3],16,C.text) end
-        row:SetScript("OnClick",function(self) if self.lot then UI:OpenLedgerDetail(self.lot,self.pending) end end)
+        row:SetScript("OnClick",function(self)
+            if self.group then UI:OpenLedgerGroup(self.group)
+            elseif self.lot then UI:OpenLedgerDetail(self.lot,self.pending) end
+        end)
         self.ledgerRows[i]=row
     end
     self.ledgerEmpty=text(pane,"No confirmed flips yet. Review a purchase from Discover.",20,-288,1290,18,C.muted,"CENTER")
@@ -1016,7 +1017,7 @@ function UI:BuildLedger(parent)
     self.ledgerPageLabel=text(pane,"",1080,-589,100,14,C.muted,"CENTER")
     button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
     button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
-    text(pane,"Click a flip to manage its listed auctions, record sale proceeds and lost fees.",18,-589,910,14,C.muted)
+    text(pane,"Click an item to see individual purchases or record missing purchases and sales.",18,-589,910,14,C.muted)
     self:BuildLedgerDetail(parent)
     pane:Hide()
 end
@@ -1025,17 +1026,24 @@ function UI:RefreshLedger()
     if not self.ledgerPanel or not l then return end
     local d=l:DB()
     local stats=l:Stats()
-    self.ledgerStats[1]:SetText(tostring(stats.open))
+    local groups=l:Groups()
+    local remaining,sold,missing=0,0,0
+    for _,g in ipairs(groups) do remaining=remaining+g.remaining; sold=sold+g.sold; missing=missing+g.missing end
+    self.ledgerStats[1]:SetText(tostring(remaining))
     self.ledgerStats[2]:SetText(money(stats.invested))
     self.ledgerStats[3]:SetText(signedMoney(stats.realized))
     self.ledgerStats[3]:SetTextColor(unpack(stats.realized>=0 and C.green or C.goldBright))
-    self.ledgerStats[4]:SetText(tostring(stats.closed))
-    self.ledgerPending:SetText(stats.pending>0 and (stats.pending.." unconfirmed purchases - verify before recording") or "")
+    self.ledgerStats[4]:SetText(tostring(sold))
+    local note=missing>0 and (missing.." listed items lack recorded purchases") or (stats.pending>0 and (stats.pending.." unconfirmed purchases") or "")
+    if d and d.owned and d.owned.at then
+        note=note..(note~="" and " | " or "").."Listings checked "..(date and date("%H:%M",d.owned.at) or "recently")
+    end
+    self.ledgerPending:SetText(note)
     local list={}
     if d then
         for _,p in pairs(d.pending) do list[#list+1]={p=p,pending=true} end
         table.sort(list,function(a,b) return a.p.id>b.p.id end)
-        for _,p in ipairs(d.lots) do list[#list+1]={p=p} end
+        for _,g in ipairs(groups) do list[#list+1]={p=g.lots[1],group=g} end
     end
     self.ledgerPages=math.max(1,math.ceil(#list/7))
     self.ledgerPage=math.max(1,math.min(self.ledgerPage or 1,self.ledgerPages))
@@ -1043,26 +1051,37 @@ function UI:RefreshLedger()
     for i,row in ipairs(self.ledgerRows) do
         local e=list[(self.ledgerPage-1)*7+i]
         if e then
-            local p=e.p
-            row.lot,row.pending=p,e.pending
+            local p,g=e.p,e.group
+            row.lot,row.pending,row.group=p,e.pending,g
             row.name:SetText(p.name or ("Item #"..p.itemID))
             row.icon:SetTexture(p.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-            row.date:SetText(date and date("%d %b %H:%M",p.at) or "")
-            row.values[2]:SetText(tostring(p.qty))
-            row.values[3]:SetText(money(p.cost))
-            row.values[4]:SetText(e.pending and "-" or tostring(p.soldQty or 0))
-            row.values[5]:SetText(e.pending and "-" or money(p.proceeds or 0))
-            row.values[6]:SetText(e.pending and "-" or signedMoney(l:Realized(p)))
-            row.values[7]:SetText(e.pending and p.status or l:Status(p))
-            row.values[6]:SetTextColor(unpack(not e.pending and l:Realized(p)>=0 and C.green or C.text))
+            row.date:SetText(g and (#g.lots.." purchase"..(#g.lots==1 and "" or "s")) or "Unconfirmed")
+            row.values[2]:SetText(tostring(g and g.qty or p.qty))
+            row.values[3]:SetText(money(g and g.cost or p.cost))
+            row.values[3]:SetTextColor(unpack(g and g.missing>0 and C.warning or C.text))
+            row.values[4]:SetText(g and tostring(g.sold) or "-")
+            local owned=g and g.owned
+            row.values[5]:SetText(owned and owned.known and tostring(owned.qty) or "-")
+            local price="-"
+            if owned and owned.min then
+                price=money(math.floor(owned.min))
+                if owned.min~=owned.max then price=price.." - "..money(math.ceil(owned.max)) end
+                if owned.noPrice then price=price.."*" end
+            end
+            row.values[6]:SetText(price)
+            row.values[7]:SetText(g and money(g.proceeds) or "-")
+            row.values[8]:SetText(g and signedMoney(g.profit) or "-")
+            row.values[9]:SetText(g and g.status or p.status)
+            row.values[8]:SetTextColor(unpack(g and g.profit>=0 and C.green or C.text))
+            row.values[9]:SetTextColor(unpack(g and g.missing>0 and C.warning or C.text))
             row:Show()
-        else row.lot=nil; row:Hide() end
+        else row.lot=nil; row.group=nil; row:Hide() end
     end
     if #list==0 then self.ledgerEmpty:Show() else self.ledgerEmpty:Hide() end
     if self.ledgerDetail and self.ledgerDetail:IsShown() then self:RefreshLedgerDetail() end
 end
 function UI:BuildLedgerDetail(parent)
-    local p=panel(parent,850,-215,495,481,C.surface,C.gold,"Ornate")
+    local p=panel(parent,850,-215,495,553,C.surface,C.gold,"Ornate")
     self.ledgerDetail=p
     p:SetFrameLevel(parent:GetFrameLevel()+45); p:EnableMouse(true)
     self.ledgerDetailName=text(p,"",15,-13,415,19,C.goldBright,"LEFT",true)
@@ -1148,6 +1167,42 @@ function UI:BuildLedgerDetail(parent)
             UI.ledgerDetailMessage:SetText(#candidates>1 and "Multiple matching sales. Enter the correct amount manually." or "No unique paid sale invoice found. Open your mailbox or enter proceeds manually.")
         end
     end)
+    self.ledgerPrevLot=button(body,"Next purchase",15,-445,215,34,function()
+        local group=UI:CurrentLedgerGroup()
+        if not group or #group.lots<2 then return end
+        local idx=1
+        for i,lot in ipairs(group.lots) do if lot==UI.ledgerSelected then idx=i; break end end
+        UI:OpenLedgerDetail(group.lots[idx%#group.lots+1],false)
+    end)
+    self.ledgerAddPurchase=button(body,"Add missing purchase",240,-445,225,34,function()
+        local group=UI:CurrentLedgerGroup()
+        if not group then return end
+        UI.addPurchaseQty:SetText(tostring(math.max(1,group.missing)))
+        UI.addPurchaseCost:SetText("")
+        UI.addPurchaseMessage:SetText("Enter what you actually paid for the extra items.")
+        UI.addPurchasePanel:Show()
+    end,true)
+    local add=panel(p,10,-100,475,315,C.root,C.gold,"Ornate")
+    self.addPurchasePanel=add; add:SetFrameLevel(p:GetFrameLevel()+15); add:EnableMouse(true)
+    text(add,"Add missing purchase",15,-15,400,20,C.goldBright)
+    self.addPurchaseQty=edit(add,"Quantity",15,-83,130,"1",{"Actual purchased units not yet recorded."})
+    self.addPurchaseCost=edit(add,"Total amount paid",160,-83,285,"",{"Actual combined purchase cost, e.g. 24g for three items.","Do not enter the sell price."})
+    self.addPurchaseQty:SetScript("OnEnterPressed",function(e) e:ClearFocus() end)
+    self.addPurchaseCost:SetScript("OnEnterPressed",function(e) e:ClearFocus() end)
+    self.addPurchaseMessage=text(add,"",15,-145,438,14,C.text)
+    self.addPurchaseMessage:SetWordWrap(true); self.addPurchaseMessage:SetHeight(65)
+    self.addPurchaseSave=button(add,"Save purchase",15,-232,220,40,function()
+        local group=UI:CurrentLedgerGroup()
+        local n=tonumber(UI.addPurchaseQty:GetText())
+        local cost=M.ParseMoney(UI.addPurchaseCost:GetText(),"g")
+        if not group or not n or n<1 or n%1~=0 or not cost or cost<=0 then
+            UI.addPurchaseMessage:SetText("Enter a whole quantity and the actual total cost."); return
+        end
+        local lot=FF.Ledger:AddManualPurchase({id=group.itemID,name=group.name,icon=group.icon},n,cost)
+        if lot then add:Hide(); UI:OpenLedgerDetail(lot,false); UI:RefreshLedger() end
+    end,true)
+    button(add,"Cancel",250,-232,195,40,function() add:Hide() end)
+    add:Hide()
     self.pendingBody=CreateFrame("Frame",nil,p); self.pendingBody:SetAllPoints(p)
     text(self.pendingBody,"This request has no matching server confirmation.",15,-145,450,16,C.goldBright)
     text(self.pendingBody,"Check your inventory, mailbox and gold before resolving it.",15,-176,450,14,C.muted)
@@ -1165,7 +1220,15 @@ function UI:BuildLedgerDetail(parent)
     end)
     p:Hide()
 end
+function UI:CurrentLedgerGroup()
+    local id=self.ledgerSelected and self.ledgerSelected.itemID
+    for _,g in ipairs(FF.Ledger:Groups()) do if g.itemID==id then return g end end
+end
+function UI:OpenLedgerGroup(group)
+    self:OpenLedgerDetail(group.lots[1],false)
+end
 function UI:OpenLedgerDetail(p,pending)
+    if self.addPurchasePanel then self.addPurchasePanel:Hide() end
     self.ledgerSelected,self.ledgerSelectedPending=p,pending
     self.ledgerAuctionIndex,self.ledgerCandidateIndex=1,1
     self.ledgerDetailMessage:SetText("")
@@ -1177,7 +1240,14 @@ function UI:RefreshLedgerDetail()
     local p,l=self.ledgerSelected,FF.Ledger
     if not p or not l then return end
     self.ledgerDetailName:SetText(p.name or "")
-    self.ledgerDetailInfo:SetText(p.qty.." bought for "..money(p.cost)..(self.ledgerSelectedPending and "" or ("  •  "..l:Remaining(p).." remaining")))
+    self.ledgerDetailInfo:SetText(p.qty.." bought for "..money(p.cost)..(self.ledgerSelectedPending and "" or ("  |  "..l:Remaining(p).." remaining")))
+    local group=self:CurrentLedgerGroup()
+    if group and not self.ledgerSelectedPending then
+        local index=1; for i,lot in ipairs(group.lots) do if lot==p then index=i; break end end
+        self.ledgerPrevLot:SetText("Purchase "..index.."/"..#group.lots.." - next")
+        if #group.lots>1 then self.ledgerPrevLot:Enable() else self.ledgerPrevLot:Disable() end
+        if group.missing>0 then self.ledgerAddPurchase:SetText("Add "..group.missing.." missing items") else self.ledgerAddPurchase:SetText("Add purchase") end
+    end
     if self.ledgerSelectedPending then
         self.pendingBody:Show(); self.ledgerDetailBody:Hide(); return
     end
@@ -1185,7 +1255,7 @@ function UI:RefreshLedgerDetail()
     local auctions=p.auctions or {}
     self.ledgerAuctionIndex=math.max(1,((self.ledgerAuctionIndex or 1)-1)%math.max(1,#auctions)+1)
     local a=auctions[self.ledgerAuctionIndex]
-    self.ledgerAuctionLabel:SetText(a and (a.status.."  •  "..a.qty.." units  •  "..self.ledgerAuctionIndex.."/"..#auctions) or "No listing linked yet")
+    self.ledgerAuctionLabel:SetText(a and (a.status.."  |  "..a.qty.." units  |  "..(a.buyout and money(a.buyout).." buyout  |  " or "")..self.ledgerAuctionIndex.."/"..#auctions) or "No listing linked yet")
     if a and a.status=="Sold - record proceeds" then self.ledgerQty:SetText(tostring(a.qty)) end
     local candidates=l:Candidates(p)
     self.ledgerCandidateIndex=((self.ledgerCandidateIndex or 1)-1)%math.max(1,#candidates)+1

@@ -1,0 +1,71 @@
+-- Simulate native item buyouts, owned-auction snapshots and old missing buys.
+local frames,hooks={},{}
+function CreateFrame()
+    local f={scripts={}}
+    function f:RegisterEvent() end
+    function f:SetScript(name,func) self.scripts[name]=func end
+    frames[#frames+1]=f
+    return f
+end
+function hooksecurefunc(obj,name,fn) hooks[name]=fn end
+local now=100000
+function time() return now end
+function GetTime() return now-99990 end
+local key={itemID=13497,itemSuffix=0,itemLevel=0}
+local owned={}
+local selected
+C_Item={GetItemMaxStackSizeByID=function() return 1 end}
+C_AuctionHouse={
+    PlaceBid=function() error("must not be called by addon") end,
+    ConfirmCommoditiesPurchase=function() error("must not be called by addon") end,
+    GetOwnedAuctions=function() return owned end,
+    HasFullOwnedAuctionResults=function() return true end,
+    GetNumItemSearchResults=function() return 1 end,
+    GetItemSearchResultInfo=function() return selected end
+}
+AuctionHouseFrame={IsShown=function() return true end,
+    ItemBuyFrame={IsShown=function() return true end,itemKey=key,ItemList={GetSelectedEntry=function() return selected end}}}
+local FF={character={},settings={},UI={}}
+assert(loadfile("ForeverFlip/Market.lua"))("ForeverFlip",FF)
+assert(loadfile("ForeverFlip/Trading.lua"))("ForeverFlip",FF)
+assert(loadfile("ForeverFlip/Buy.lua"))("ForeverFlip",FF)
+local L,B=FF.Ledger,FF.Buy
+local ledgerFrame,buyFrame=frames[1],frames[2]
+local op={id=13497,name="Recipe: Greater Arcane Protection Potion",category="Recipes"}
+local function event(e,...) buyFrame.scripts.OnEvent(buyFrame,e,...) end
+event("AUCTION_HOUSE_SHOW")
+assert(hooks.PlaceBid and hooks.ConfirmCommoditiesPurchase)
+B.interested[op.id]=op
+for i=1,5 do
+    selected={itemKey=key,auctionID=i,quantity=6,buyoutAmount=80000}
+    hooks.PlaceBid(i,80000)
+    assert(#L:DB().lots==i-1)
+    event("AUCTION_HOUSE_PURCHASE_COMPLETED",i)
+    event("AUCTION_HOUSE_PURCHASE_COMPLETED",i) -- duplicate ignored
+    assert(#L:DB().lots==i and L:DB().lots[1].qty==1 and L:DB().lots[1].cost==80000)
+end
+for i=1,5 do owned[i]={auctionID=100+i,itemKey=key,quantity=1,status=0,buyoutAmount=120000} end
+ledgerFrame.scripts.OnEvent(ledgerFrame,"OWNED_AUCTIONS_UPDATED")
+local g=L:Groups()[1]
+assert(g.qty==5 and g.cost==400000 and g.owned.qty==5 and g.owned.min==120000 and g.owned.max==120000)
+assert(g.status=="Listed" and g.missing==0 and #g.lots==5)
+for _,lot in ipairs(g.lots) do assert(#lot.auctions==1 and lot.auctions[1].buyout==120000) end
+-- Reproduce the screenshot from older builds: only two buys recorded.
+FF.character={}; L:ConfirmedPurchase(op,1,80000,"item",50); L:ConfirmedPurchase(op,1,80000,"item",51)
+L:SyncOwned(true); g=L:Groups()[1]
+assert(g.qty==2 and g.cost==160000 and g.owned.qty==5 and g.missing==3 and g.status=="3 not tracked")
+assert(L:AddManualPurchase(op,3,240000))
+g=L:Groups()[1]
+assert(g.qty==5 and g.cost==400000 and g.missing==0 and g.owned.qty==5)
+-- Listing prices are not realized profit. Snapshot failure cannot erase prior data.
+assert(g.profit==0)
+C_AuctionHouse.HasFullOwnedAuctionResults=function() return false end
+owned={}
+assert(not L:SyncOwned(true) and L:Groups()[1].owned.qty==5)
+-- Gold-profit filter no longer has a hidden percentage setting.
+local M=FF.Market
+local book={}
+M.Add(book,1,"Copper",1,100); M.Add(book,1,"Copper",10,1500)
+local market=M.NewMarket(); M.Record(market,book,time(),"all")
+assert(#M.Find(market,{maxSpend=1000,minProfit=1,minROI=99999},1000)==1)
+print("Five native purchases, deduplication, accurate listing prices, legacy purchase recovery and removal of return filter passed")
