@@ -108,3 +108,27 @@ clock=clock+16
 tick()
 assert(not T.active and FF.status:find("busy"))
 print("Targeted browse, native quality/category filters, pagination, depth, scope, cancellation and throttle tests passed")
+-- Tracked items in selected categories are checked before ordinary
+-- candidates, even when their current asking price is above the buy budget.
+FF.Ledger={Exposure=function() return {[2]=5} end}
+C_AuctionHouse.IsThrottledMessageSystemReady=function() return true end
+C_AuctionHouse.GetBrowseResults=function() return {
+    {itemKey=keys[1],minPrice=100,totalQuantity=20},
+    {itemKey=keys[2],minPrice=300,totalQuantity=5}
+} end
+C_AuctionHouse.GetCommoditySearchResultInfo=function(id,index)
+    return {itemID=id,quantity=10,unitPrice=index==1 and 300 or 400,containsOwnerItem=index==2}
+end
+assert(T:Start(market,{["Trade Goods"]=true,Consumables=true},100))
+event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+tick()
+assert(T.active.queue[1].id==2 and T.active.queue[1].tracked)
+tick()
+assert(current.itemID==2)
+event("COMMODITY_SEARCH_RESULTS_UPDATED",2)
+tick()
+assert(T.active.book[2].hasOwn and T.active.book[2].levels[300]==10)
+T:Finish(true)
+assert(market.latest.book[2].hasOwn and market.watch[2].low==300)
+assert(#M.Find(market,{maxSpend=100000,minProfit=1},100000)==0)
+print("Tracked item priority, over-budget watch checks, own-auction quote retention and buy exclusion passed")

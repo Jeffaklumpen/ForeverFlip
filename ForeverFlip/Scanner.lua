@@ -25,7 +25,7 @@ local function initialize()
     for key, value in pairs(defaults) do
         if type(db.settings[key]) ~= "number" then db.settings[key] = value end
     end
-    -- The fee is now fixed for the faction auction house; max spend is the only quantity limit.
+    -- The fee is now fixed for the faction auction house; the old user-entered quantity cap is replaced by smart sizing.
     db.settings.maxUnits, db.settings.feePct, db.settings.minROI = nil, nil, nil
     db.settings.categories = M.NormalizeCategories(db.settings.categories, db.settings.category)
     db.settings.category = nil

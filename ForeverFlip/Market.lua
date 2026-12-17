@@ -264,6 +264,70 @@ function M.NewMarket()
     return { history = {}, latest = nil, scans = 0 }
 end
 
+-- Keep a compact, market-specific quote for tracked positions so a
+-- subsequent targeted scan of other items does not erase the last check.
+-- Missing items in a partial scan are NOT proof of a price change.
+local function quote(item,at)
+    if not item then return nil end
+    local low=M.Prices(item)[1]
+    if not low then return nil end
+    return {low=low,at=item.observedAt or at,category=M.Category(item)}
+end
+function M.UpdateWatch(market,book,now,scope)
+    if not FF.Ledger then return end
+    local exposure=FF.Ledger:Exposure()
+    local previous=market.watch or {}
+    local watch={}
+    for id,n in pairs(exposure) do
+        if n>0 then
+            local q=quote(book[id],now)
+            if not q and scope=="targeted" then
+                q=previous[id] or (market.latest and quote(market.latest.book[id],market.latest.at))
+            end
+            if q and now-q.at<=86400 then watch[id]=q end
+        end
+    end
+    market.watch=watch
+end
+
+-- Compare our recorded listing with the lowest asking price in a recent
+-- scan, never treat a stale/other-market or absent quote as live competition.
+function M.Watch(market,g,now,key)
+    if not g.owned or g.owned.qty<=0 then return {label="Not listed"} end
+    local own=g.owned
+    if not own.known or not own.min or own.noPrice or own.marketKey~=key or not key then
+        return {label="Refresh listings"}
+    end
+    if not own.at or now-own.at>1800 or own.at>now+60 then return {label="Refresh listings"} end
+    local latest=market and market.latest
+    local q=latest and quote(latest.book[g.itemID],latest.at)
+    if not q and market and market.watch then q=market.watch[g.itemID] end
+    if not q then return {label="Not scanned"} end
+    if M.IsEquipment(q.category) then return {label="Gear variants"} end
+    local age=now-q.at
+    local w={low=q.low,at=q.at,age=math.max(0,age),label="Scan out of date"}
+    if age< -60 or age>1800 then return w end
+    w.fresh=true
+    if q.low<own.min then
+        w.label="Undercut"; w.warning=true
+        -- Only estimate a complete relist when all remaining stock and
+        -- its purchase cost are recorded. No cancellation is performed.
+        if g.remaining>0 and own.qty==g.remaining and g.missing==0 and q.low>1 then
+            w.relist=math.floor(q.low)-1
+            if FF.Demand and FF.Demand.PriceCeiling then
+                local ceiling=FF.Demand:PriceCeiling(g.itemID,q.category,key,now)
+                if ceiling then w.relist=math.min(w.relist,ceiling) end
+            end
+            if w.relist>0 then
+                w.profit=(w.relist-math.ceil(w.relist*M.AH_FEE_PCT/100))*g.remaining-g.remainingCost
+            end
+        end
+    elseif q.low==own.min and own.max==own.min then w.label="At market price"
+    elseif q.low<=own.max and own.max>own.min then w.label="Mixed prices"
+    else w.label="Below scan price" end
+    return w
+end
+
 function M.Record(market, book, now, scope)
     local old = market.latest
     if old and now <= old.at then return false end
@@ -300,6 +364,7 @@ function M.Record(market, book, now, scope)
         end
         if #history == 0 then market.history[id] = nil end
     end
+    M.UpdateWatch(market,book,now,scope)
     market.latest = { at = now, book = book, scope = scope or "trade" }
     market.scans = (market.scans or 0) + 1
     return true
@@ -353,11 +418,15 @@ function M.Find(market, settings, money)
     if not market or not market.latest then return {} end
     local latest = market.latest
     local results = {}
+    local skipped=0
     local fee = M.AH_FEE_PCT
     local cap = math.min(settings.maxSpend or 100000, money or math.huge)
+    local exposure=FF.Ledger and FF.Ledger:Exposure() or {}
+    local smart=FF.Demand and FF.Demand.QuantityLimit
+    local now=time and time() or latest.at
     for id, item in pairs(latest.book) do
         local category = M.Category(item)
-        local prices = M.Selected(settings, category) and M.Prices(item) or {}
+        local prices = not item.hasOwn and M.Selected(settings, category) and M.Prices(item) or {}
         if #prices >= 2 then
             local low, nextPrice = prices[1], prices[2]
             local qty = item.levels[low]
@@ -368,9 +437,9 @@ function M.Find(market, settings, money)
             local historyBased = ref and samples >= 3
             if historyBased then target = math.min(target, ref) end
             local askTarget=target
-            local saleCeiling
+            local saleCeiling,demand
             if FF.Demand and FF.Demand.PriceCeiling then
-                saleCeiling=FF.Demand:PriceCeiling(id,category,FF.marketKey,time())
+                saleCeiling,demand=FF.Demand:PriceCeiling(id,category,FF.marketKey,now)
                 if saleCeiling then target=math.min(target,saleCeiling) end
             end
             local support = item.levels[nextPrice] or 0
@@ -380,8 +449,13 @@ function M.Find(market, settings, money)
             local netUnit = target - math.ceil(target * fee / 100) - low
             local net = netUnit * qty
             local roi = 100 * net / cost
-            if plausible and cost <= cap
-                and net > 0 and net >= (settings.minProfit or 1000) then
+            local limit,reason,position
+            local held=exposure[id] or 0
+            if smart then limit,reason,position=FF.Demand:QuantityLimit(demand,item.levels,qty,target,held) end
+            local eligible=plausible and cost<=cap and net>0 and net>=(settings.minProfit or 1000)
+            if eligible and limit and qty>limit then
+                skipped=skipped+1
+            elseif eligible then
                 local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
                 local result = {
                     id = id, name = M.DisplayName(item.name, id), icon = item.icon,
@@ -390,6 +464,7 @@ function M.Find(market, settings, money)
                     roi = roi, ref = ref, samples = samples, historyBased = not not historyBased,
                     support = support,
                     askTarget=askTarget, saleCeiling=saleCeiling, saleCapped=target<askTarget,
+                    smartLimit=limit,smartReason=reason,held=held,position=position,
                     observedAt=item.observedAt or latest.at,
                     priceEvidence=M.PriceEvidence(history,latest.at),
                     fundShare=type(money)=="number" and money>0 and cost/money or nil,
@@ -397,7 +472,7 @@ function M.Find(market, settings, money)
                     intervals = intervals, seconds = seconds,
                 }
                 if FF.Demand then
-                    FF.Demand:Enrich(result, item, FF.marketKey, time())
+                    FF.Demand:Enrich(result, item, FF.marketKey, now)
                 end
                 local minSold = settings.minSold or 0
                 if minSold <= 0 or (result.soldPerDay and result.soldPerDay >= minSold) then
@@ -413,7 +488,7 @@ function M.Find(market, settings, money)
         end
         return a.net > b.net
     end)
-    return results
+    return results,skipped
 end
 
 M.SORT_KEYS = { name=true, units=true, cost=true, sell=true, net=true, roi=true, daily=true, soldPerDay=true, flipScore=true }

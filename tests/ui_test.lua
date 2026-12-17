@@ -67,7 +67,8 @@ function CreateFrame(kind,name,parent) return new(kind,name,parent or UIParent) 
 GameTooltip=new("Frame","GameTooltip")
 for _,method in ipairs({"SetOwner","AddLine"}) do GameTooltip[method]=function() end end
 UISpecialFrames={}
-function time() return 100000 end
+local now=100000
+function time() return now end
 function GetTime() return 200 end
 function GetMoney() return 1000000 end
 
@@ -92,7 +93,7 @@ function FF:StopScan() self.scanning=false end
 local book={}
 M.Add(book,1,"Copper Ore",10,1000,123,"Trade Goods",1)
 M.Add(book,1,"Copper Ore",30,6000,123,"Trade Goods",1)
-M.Add(book,2,"Healing Potion",10,1000,456,"Consumables",1)
+M.Add(book,2,"Healing Potion",1,100,456,"Consumables",1)
 M.Add(book,2,"Healing Potion",30,6000,456,"Consumables",1)
 M.Record(FF.market,book,time(),"all")
 assert(loadfile("ForeverFlip/Trading.lua"))("ForeverFlip",FF)
@@ -125,15 +126,16 @@ assert(M.CategoryCount(FF.settings.categories)==2)
 assert(U.categoryButtons.Consumables.ffCheck:IsShown() and U.categoryButtons["Trade Goods"].ffCheck:IsShown())
 U.categoryButtons["Trade Goods"]:Run("OnClick")
 assert(#U.results==1 and U.results[1].id==2)
-assert(U.rows[1].scoreLabel:GetText()=="High risk")
+local _,riskLabel=FF.Demand.ScorePresentation(U.results[1])
+assert(U.rows[1].scoreLabel:GetText()==riskLabel and U.results[1].flipScore<65)
 U.rows[1]:Run("OnEnter")
-assert(U.tradeTooltip:IsShown() and U.tradeTooltip.quantity:GetText()=="10 units")
-assert(U.tradeTooltip.cost:GetText()=="10s")
-assert(U.tradeTooltip.outlook:GetText()=="Likely slow")
+assert(U.tradeTooltip:IsShown() and U.tradeTooltip.quantity:GetText()=="1 units")
+assert(U.tradeTooltip.cost:GetText()=="1s")
+assert(U.tradeTooltip.outlook:GetText()=="Likely steady")
 assert(U.tradeTooltip.activity:GetText()=="~1")
 assert(U.tradeTooltip.avg:GetText()=="1s 10c")
-assert(U.tradeTooltip.activityHint:GetText():find("Large quantity compared with recent market sales"))
-assert(U.tradeTooltip.score:GetText():find("High risk"))
+assert(U.tradeTooltip.stockLimit:GetText()=="1 units")
+assert(U.tradeTooltip.score:GetText():find(U.rows[1].scoreLabel:GetText()))
 U.rows[1]:Run("OnLeave")
 assert(not U.tradeTooltip:IsShown())
 U.rows[1].reviewButton:Run("OnClick")
@@ -182,6 +184,17 @@ assert(U.ledgerOverviewBought:GetText()=="5" and U.ledgerOverviewListed:GetText(
 assert(U.ledgerOverviewCost:GetText()=="40g" and U.ledgerOverviewPrice:GetText()=="12g")
 assert(U.ledgerOverviewExpected:GetText()=="+17g" and U.ledgerOverviewEarned:GetText()=="+0s")
 assert(not U.ledgerOverviewAdd:IsShown() and U.ledgerOverview:IsShown() and not U.ledgerDetailBody:IsShown())
+now=now+1
+local withRecipe={[1]=book[1],[2]=book[2]}
+M.Add(withRecipe,recipe.id,recipe.name,1,100000,123,"Recipes")
+M.Add(withRecipe,recipe.id,recipe.name,5,600000,123,"Recipes")
+assert(M.Record(FF.market,withRecipe,now,"all"))
+U:Refresh(true)
+assert(rr.values[9]:GetText()=="Undercut")
+assert(U.ledgerOverviewWatch:GetText()=="Undercut")
+assert(U.ledgerOverviewMarket:GetText()=="10g | 0m ago")
+assert(U.ledgerOverviewNewPrice:GetText()=="9g 99s 99c")
+assert(U.ledgerOverviewRelist:GetText()=="+7g 49s 95c")
 -- Record one confirmed sale from the group without touching purchase/auction navigation.
 FF.Ledger:AuctionStatus(101,"Sold - record proceeds")
 U:RefreshLedger()
@@ -194,6 +207,9 @@ assert(U.ledgerOverviewEarned:GetText()=="+3g 40s")
 U.discoverTab:Run("OnClick")
 assert(U.discover:IsShown() and not U.ledgerPanel:IsShown())
 U.categoryButtons["Trade Goods"]:Run("OnClick")
+assert(#U.results==1 and U.results[1].id==1) -- already holding enough potions
+FF.DemandImport.items[2]={sold=100,hours=24,avg=110,sure=90}
+U:Refresh(true)
 assert(#U.results==2)
 U:SortBy("name")
 assert(U.results[1].id==1)

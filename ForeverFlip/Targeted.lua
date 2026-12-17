@@ -108,6 +108,7 @@ end
 -- Browse summaries alone never turn into recommendations or history rows.
 function T:BuildQueue(s,results)
     local entries,seen,ambiguous={}, {}, {}
+    local exposure=FF.Ledger and FF.Ledger:Exposure() or {}
     for _,r in ipairs(results) do
         local k=r.itemKey
         if k and type(k.itemID)=="number" and k.itemID>0 then
@@ -121,9 +122,10 @@ function T:BuildQueue(s,results)
                         ambiguous[k.itemID]=true
                     elseif not seen[k.itemID] then
                         seen[k.itemID]=k
-                        if type(r.totalQuantity)=="number" and r.totalQuantity>=2
-                            and type(r.minPrice)=="number" and r.minPrice>0 and r.minPrice<=s.budget then
-                            entries[#entries+1]={key=k,id=k.itemID,category=cat,icon=icon,name=name,min=r.minPrice}
+                        local tracked=(exposure[k.itemID] or 0)>0
+                        if type(r.totalQuantity)=="number" and r.totalQuantity>=(tracked and 1 or 2)
+                            and type(r.minPrice)=="number" and r.minPrice>0 and (tracked or r.minPrice<=s.budget) then
+                            entries[#entries+1]={key=k,id=k.itemID,category=cat,icon=icon,name=name,min=r.minPrice,tracked=tracked}
                         end
                     end
                 end
@@ -134,6 +136,7 @@ function T:BuildQueue(s,results)
     for _,e in ipairs(entries) do if not ambiguous[e.id] then queue[#queue+1]=e end end
     local checked=s.market.targetChecked or {}
     table.sort(queue,function(a,b)
+        if a.tracked~=b.tracked then return a.tracked end
         local at,bt=checked[a.id] or 0,checked[b.id] or 0
         if at~=bt then return at<bt end
         local ar=M.Reference(s.market.history[a.id],time())
@@ -155,6 +158,9 @@ function T:Finish(stopped)
     self.active=nil
     if not M.Record(s.market,s.book,time(),"targeted") then
         status("Duplicate snapshot ignored."); UI:Refresh(true); return
+    end
+    for id in pairs(s.checkedAt) do
+        if s.market.watch and not s.book[id] then s.market.watch[id]=nil end
     end
     s.market.latest.categories=s.categories
     s.market.latest.checked=s.checked
@@ -206,6 +212,7 @@ function T:ReadDetail(s)
     local n=isCommodity and C_AuctionHouse.GetNumCommoditySearchResults(k.itemID) or C_AuctionHouse.GetNumItemSearchResults(k)
     if type(n)~="number" or n<0 then return false end
     local book={}
+    local hasOwn=false
     for i=1,n do
         local r
         if isCommodity then r=C_AuctionHouse.GetCommoditySearchResultInfo(k.itemID,i)
@@ -218,8 +225,9 @@ function T:ReadDetail(s)
         local price=isCommodity and r.unitPrice or r.buyoutAmount
         if price and price>0 then
             if type(qty)~="number" or qty<1 then return false end
-            -- Do not present an item with our own cheapest auctions as a buy plan.
-            if r.containsOwnerItem or r.containsAccountItem then return false end
+            -- Preserve the complete market for watching, but never offer
+            -- a targeted purchase for items with our own auctions.
+            if r.containsOwnerItem or r.containsAccountItem then hasOwn=true end
             if M.IsEquipment(e.category) and not M.IsPlainEquipmentLink(r.itemLink,e.id) then return false end
             local count,total=M.DetailPrice(r,e.id,isCommodity)
             if not count then return false end
@@ -228,6 +236,7 @@ function T:ReadDetail(s)
     end
     if book[e.id] then
         book[e.id].observedAt=time()
+        book[e.id].hasOwn=hasOwn
         s.book[e.id]=book[e.id]
     end
     return true

@@ -14,7 +14,7 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
     if not op or not positive(op.buy) or not positive(op.units) or not positive(op.sell) then return nil,"Invalid scan result." end
     local budget=math.max(0,math.min(settings.maxSpend or 100000,funds or 0))
     local observation={available=0,availableCost=0,cap=op.buy,budget=budget}
-    local tiers,prices={},{}
+    local tiers,prices,levels={},{},{}
     local function fail(message) return nil,message,observation end
     for _,r in ipairs(rows) do
         if not positive(r.qty) or not positive(r.total) then return nil,"Incomplete live price data." end
@@ -25,6 +25,7 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
         end
         local t=tiers[unit]
         t.qty,t.cost=t.qty+r.qty,t.cost+r.total
+        levels[unit]=t.qty
         if r.own then t.own=t.own+r.qty else
             t.other=t.other+r.qty
             if unit<=op.buy then
@@ -42,6 +43,13 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
     end
     if observation.available==0 then return fail("No buyable stock remains at the scan price.") end
     table.sort(prices)
+    local demand,held
+    local smart=FF.Demand and FF.Demand.QuantityLimit
+    if smart then
+        demand=FF.Demand:Lookup(op.id,op.category,FF.marketKey,time())
+        local exposure=FF.Ledger and FF.Ledger:Exposure() or {}
+        held=exposure[op.id] or 0
+    end
     local qty,cost=0,0
     local selected,best={},nil
     local stopped
@@ -65,7 +73,18 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
             local net=proceeds-cost
             local roi=100*net/cost
             local support=tiers[nextPrice].other
-            if netEach<=unit then stopped="The remaining listings leave no profitable price gap."
+            local limit,why,position
+            if smart then
+                limit,why,position=FF.Demand:QuantityLimit(demand,levels,qty,sell,held)
+                if op.smartLimit and op.smartLimit<limit then
+                    limit=op.smartLimit; why="Scan quantity cap reached."
+                end
+                observation.smartLimit=limit
+                observation.held=held
+                observation.smartReason=why
+            end
+            if limit and qty>limit then stopped=why.." Cheap price tier is too large."
+            elseif netEach<=unit then stopped="The remaining listings leave no profitable price gap."
             elseif not op.historyBased and (sell>prices[1]*2 or support<math.max(2,math.ceil(qty*0.25))) then
                 stopped="The live comparison price is too weak."
             elseif net<(settings.minProfit or 1000) then
@@ -74,7 +93,7 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
                 if not best or net>best.net then
                     local stacks={}
                     for j,stack in ipairs(selected) do stacks[j]=stack end
-                    best={qty=qty,cost=cost,cap=unit,sell=sell,net=net,roi=roi,proceeds=proceeds,stacks=stacks}
+                    best={qty=qty,cost=cost,cap=unit,sell=sell,net=net,roi=roi,proceeds=proceeds,stacks=stacks,smartLimit=limit,held=held,position=position}
                 end
             end
         else stopped="No live comparison price remains." end
@@ -273,7 +292,7 @@ function L:SyncOwned(authoritative)
             end
         end
     end
-    d.owned={at=time(),rows=owned}
+    d.owned={at=time(),rows=owned,marketKey=FF.marketKey}
     -- Match by item ID, oldest purchased stock first. Never allocate more
     -- than the recorded remaining stock, or arbitrarily split one auction
     -- between purchase lots. If extra native stock exists, show it separately.
@@ -301,7 +320,7 @@ function L:SyncOwned(authoritative)
 end
 function L:OwnedSummary(itemID)
     local d=self:DB(); local snap=d and d.owned
-    local s={qty=0,count=0,known=snap~=nil,at=snap and snap.at,gross=0,netEstimate=0}
+    local s={qty=0,count=0,known=snap~=nil,at=snap and snap.at,marketKey=snap and snap.marketKey,gross=0,netEstimate=0}
     for _,r in ipairs(snap and snap.rows or {}) do
         if r.itemID==itemID then
             s.qty=s.qty+r.qty; s.count=s.count+1
@@ -315,6 +334,24 @@ function L:OwnedSummary(itemID)
         end
     end
     return s
+end
+function L:Exposure()
+    local d=self:DB()
+    local remaining,listed={},{}
+    if not d then return remaining end
+    for _,p in ipairs(d.lots) do
+        remaining[p.itemID]=(remaining[p.itemID] or 0)+math.max(0,self:Remaining(p))
+    end
+    for _,r in ipairs(d.owned and d.owned.rows or {}) do
+        listed[r.itemID]=(listed[r.itemID] or 0)+r.qty
+    end
+    for id,n in pairs(listed) do remaining[id]=math.max(n,remaining[id] or 0) end
+    -- Unconfirmed requests may already be purchases. Reserve their
+    -- quantities until the player resolves them.
+    for _,p in pairs(d.pending) do
+        remaining[p.itemID]=(remaining[p.itemID] or 0)+p.qty
+    end
+    return remaining
 end
 function L:Groups()
     local d=self:DB(); local list,byID={},{}
@@ -356,6 +393,7 @@ function L:Groups()
             end
         end
     end
+    for _,g in ipairs(list) do g.watch=M.Watch(FF.market,g,time(),FF.marketKey) end
     return list
 end
 function L:GroupByID(itemID)

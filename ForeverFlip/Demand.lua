@@ -41,6 +41,34 @@ function D:PriceCeiling(id,category,key,now)
     if d and d.sold>0 and d.avg then return math.floor(d.avg),d end
     return nil,d
 end
+-- Conservative position sizing. Demand is estimated market-wide turnover,
+-- not the share we are guaranteed to sell. Buy at most a fraction of a
+-- day's estimated sales, reduced by competing supply and tracked stock.
+-- With no usable data allow only a very small test position.
+function D:QuantityLimit(d,levels,qty,sell,held)
+    held=math.max(0,held or 0)
+    if not d then
+        local limit=math.max(0,3-held)
+        return limit,"No recent sales data; small test purchase only.",3
+    end
+    if d.daily<=0 then return 0,"No recent sales detected.",0 end
+    local competing=0
+    for price,n in pairs(levels or {}) do
+        if price<=sell*1.05 then competing=competing+n end
+    end
+    competing=math.max(0,competing-qty)
+    local crowd=competing/d.daily
+    if crowd>=3 then return 0,"Too much competing stock for recent demand.",0 end
+    local share=.25
+    if d.nc or not d.sure or d.sure<math.max(3,d.sold*.25) or d.sold<10 or d.age>12*3600 or not d.avg then share=.10 end
+    local position=math.max(1,math.floor(d.daily*share/(1+crowd)))
+    local limit=math.max(0,position-held)
+    local reason
+    if held>=position then reason="You already hold enough of this item."
+    elseif crowd>=1 then reason="Competition limits the recommended quantity."
+    else reason="Quantity limited by recent sales." end
+    return limit,reason,position
+end
 local function clamp(n) return math.max(0,math.min(1,n)) end
 -- Risk-first, deliberately not a sale probability. Do not reward large paper
 -- profits: use realistic margin buffer, demand and evidence quality instead.

@@ -24,23 +24,24 @@ assert(not D:Lookup(1,"Trade Goods","EU / PvP / Horde",time()))
 assert(not D:Lookup(1,"Trade Goods",market,time()+86400))
 local book={}
 for i=1,5 do
-    M.Add(book,i,"Item "..i,10,1000,1,"Trade Goods")
+    local qty=(i==3 or i==4) and 3 or 10
+    M.Add(book,i,"Item "..i,qty,qty*100,1,"Trade Goods")
     M.Add(book,i,"Item "..i,30,6000,1,"Trade Goods")
 end
 local m=M.NewMarket()
 M.Record(m,book,time(),"all")
 local s={minSold=0,minROI=10,minProfit=0,maxSpend=100000}
 local results=M.Find(m,s,100000)
-assert(#results==4)
+assert(#results==3)
 M.Sort(results,"soldPerDay",false)
 assert(results[1].id==1 and results[1].soldPerDay==90)
 assert(results[1].demand.marketHours==10/90*24 and results[1].demand.label=="Fast")
 assert(results[1].saleCapped and results[1].sell==180 and results[1].askTarget==199 and results[1].net==710)
-assert(results[2].id==2 and results[2].flipScore==0)
-for _,r in ipairs(results) do assert(r.id~=5) end
+assert(results[2].id==3 and not results[2].flipScore)
+for _,r in ipairs(results) do assert(r.id~=5 and r.id~=2) end
 local label,tone=D.Presentation(results[1])
 assert(label=="Likely fast" and tone=="green")
-label,tone=D.Presentation(results[2])
+label,tone=D.Presentation({demand={daily=0}})
 assert(label=="No sales seen" and tone=="warning")
 label,tone=D.Presentation({demandState="No data"})
 assert(label=="No sales data" and tone=="muted")
