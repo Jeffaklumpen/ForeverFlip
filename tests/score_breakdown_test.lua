@@ -9,10 +9,10 @@ local item={levels={[1000]=5,[1650]=10}}
 local demand={daily=200,sold=200,hours=24,sure=150,avg=1650,age=3600}
 local function near(a,b) assert(math.abs(a-b)<1e-8,("%g != %g"):format(a,b)) end
 local function check(t,score)
-    assert(t.kind=="scored" and #t.components==10 and t.final==score)
+    assert(t.kind=="scored" and #t.components==4 and t.final==score)
     local sum,max,missing=0,0,0
     for _,p in ipairs(t.components) do
-        assert(p.points>=0 and p.points<=p.max and p.label and p.detail)
+        assert(p.points>=0 and p.points<=p.max and p.label and p.detail and p.meaning and p.formula)
         sum=sum+p.points; max=max+p.max; missing=missing+p.max-p.points
     end
     near(max,100); near(sum,t.raw); near(missing,100-t.raw)
@@ -26,19 +26,38 @@ local function check(t,score)
 end
 local score,_,trace=D:SafetyScore(op,item,demand,time())
 check(trace,score)
-local expected={35/(1+7.5/200),25,9,5*(1-.08/.65),6,5.25,5.25,3*.75,1.5*(1-1/24),4.5}
+local expected={40/(1+7.5/200),25,20*(1-.08/.65),4+4+4*.75+3*(1-1/24)}
 for i,p in ipairs(trace.components) do near(p.points,expected[i]) end
-assert(score==97 and #trace.caps==0)
+assert(score==95 and #trace.caps==0)
+-- Price tier backing and gold share are not score factors.
+local initial=score
+op.fundShare=.99; op.support=1
+assert(D:SafetyScore(op,item,demand,time())==initial)
+-- Wider price spreads, less history and higher held stock lower the
+-- relevant factor; a price already capped at average yields no bonus.
+local function copy(t) local r={} for k,v in pairs(t) do r[k]=v end return r end
+local changed=copy(op); changed.held=100
+local _,_,heldTrace=D:SafetyScore(changed,item,demand,time())
+assert(heldTrace.components[1].points<trace.components[1].points)
+near(heldTrace.days,107.5/200)
+changed=copy(op); changed.priceEvidence={count=6,span=21600,spread=.40}
+local _,_,volatile=D:SafetyScore(changed,item,demand,time())
+assert(volatile.components[3].points<trace.components[3].points)
+changed.priceEvidence={}
+local _,_,missingHistory=D:SafetyScore(changed,item,demand,time())
+near(missingHistory.components[3].points,10)
+local inferred=copy(demand); inferred.nc=true
+local _,_,inferredTrace=D:SafetyScore(op,item,inferred,time())
+near(inferredTrace.components[4].points,4+4+3*(1-1/24))
+
 -- Multiple active caps are shown with incremental, non-duplicated loss.
 demand.nc=true; demand.age=13*3600
 op.observedAt=time()-9*3600;op.fundShare=.9
 score,_,trace=D:SafetyScore(op,item,demand,time())
 check(trace,score)
-assert(score==39 and #trace.caps==4)
-assert(trace.caps[1].max==79 and trace.caps[1].lost>0)
-assert(trace.caps[2].max==49 and trace.caps[2].lost==30)
-assert(trace.caps[3].max==39 and trace.caps[3].lost==10)
-assert(trace.caps[4].max==59 and trace.caps[4].lost==0)
+assert(score==39 and #trace.caps==2)
+assert(trace.caps[1].max==49 and trace.caps[1].lost==trace.base-49)
+assert(trace.caps[2].max==39 and trace.caps[2].lost==10)
 -- Enrich's advisory quantity cap must be in the actual trace, too.
 local key="EU / Normal / Horde"
 FF.DemandImport={schema=1,key=key,at=time()-3600,items={[1]={sold=200,hours=24,sure=150,avg=1650}}}

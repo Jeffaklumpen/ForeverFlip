@@ -36,6 +36,17 @@ assert(#results==4)
 M.Sort(results,"soldPerDay",false)
 assert(results[1].id==1 and results[1].soldPerDay==90)
 assert(results[1].demand.marketHours==10/90*24 and results[1].demand.label=="Fast")
+-- Changing available gold does not alter a score if the same purchase fits.
+local smallerWallet=M.Find(m,s,1000)
+local sameFlip=false
+for _,r in ipairs(smallerWallet) do
+    if r.id==1 then
+        sameFlip=true
+        assert(r.flipScore==results[1].flipScore and r.fundShare==nil)
+    end
+end
+assert(sameFlip)
+for _,r in ipairs(M.Find(m,s,999)) do assert(r.id~=1) end
 assert(results[1].saleCapped and results[1].sell==180 and results[1].askTarget==199 and results[1].net==710)
 assert(results[2].id==2 and results[2].flipScore==0 and results[2].overLimit)
 assert(results[3].id==3 and not results[3].flipScore)
@@ -55,7 +66,7 @@ assert(#results==1)
 s.minSold=100
 assert(#M.Find(m,s,100000)==0)
 -- Strong safety ratings need realistic prices, recent data, market volume,
--- a margin buffer and small capital exposure. A huge paper profit is not safe.
+-- a margin buffer and reliable data. A huge paper profit is not safe.
 local op={units=5,buy=1000,cost=5000,sell=1600,net=2600,support=10,historyBased=true,
     priceEvidence={count=6,span=21600,spread=.08},observedAt=time(),fundShare=.1}
 local item={levels={[1000]=5,[1650]=10}}
@@ -67,7 +78,7 @@ local expensive=copy(op); expensive.sell=5000; expensive.net=100000
 local wrongPrice=copy(demand); wrongPrice.avg=1000
 assert(D:SafetyScore(expensive,item,wrongPrice,time())<=15)
 local scarce=copy(demand); scarce.daily=.5; scarce.sold=1
-assert(D:SafetyScore(op,item,scarce,time())<=39)
+assert(D:SafetyScore(op,item,scarce,time())<=59 and D:SafetyScore(op,item,scarce,time())<high)
 local stale=copy(op); stale.observedAt=time()-9*3600
 assert(D:SafetyScore(stale,item,demand,time())<=39)
 local oldSales=copy(demand); oldSales.age=13*3600
@@ -77,7 +88,9 @@ assert(D:SafetyScore(op,item,unconfirmed,time())<=79)
 local missingAvg=copy(demand); missingAvg.avg=nil
 assert(D:SafetyScore(op,item,missingAvg,time())<=49)
 local bigSpend=copy(op); bigSpend.fundShare=.9
-assert(D:SafetyScore(bigSpend,item,demand,time())<=59)
+assert(D:SafetyScore(bigSpend,item,demand,time())==high)
+local noSpend=copy(op); noSpend.fundShare=nil
+assert(D:SafetyScore(noSpend,item,demand,time())==high)
 assert(D:SafetyScore(op,item,{daily=0},time())==0)
 local sorted={{id=1,net=500000,flipScore=15},{id=2,net=1,flipScore=high},{id=3,net=999999}}
 M.Sort(sorted,"flipScore",false)

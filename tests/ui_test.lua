@@ -144,7 +144,11 @@ shiftDown=true; U.frame:Run("OnUpdate",.01)
 assert(not U.tradeTooltip:IsShown() and U.scoreTooltip:IsShown())
 assert(U.scoreTooltip.total:GetText():find(hovered.flipScore.."/100",1,true))
 assert(U.scoreTooltip.calculation:GetText():find(tostring(t.base).." rounded",1,true))
+assert(#U.scoreTooltip.parts==4)
 for i,part in ipairs(t.components) do
+    assert(U.scoreTooltip.parts[i].meaning:GetText()==part.meaning)
+    assert(U.scoreTooltip.parts[i].detail:GetText()==part.detail)
+    assert(U.scoreTooltip.parts[i].formula:GetText()==part.formula)
     assert(U.scoreTooltip.parts[i].name:GetText()==part.label)
     assert(U.scoreTooltip.parts[i].points:GetText()==string.format("%.2f / %g",part.points,part.max))
 end

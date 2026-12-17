@@ -468,7 +468,6 @@ function M.Find(market, settings, money)
                     smartLimit=limit,smartReason=reason,overLimit=overLimit,held=held,position=position,
                     observedAt=item.observedAt or latest.at,
                     priceEvidence=M.PriceEvidence(history,latest.at),
-                    fundShare=type(money)=="number" and money>0 and cost/money or nil,
                     supply = M.Total(item), hourly = hourly, daily = daily,
                     intervals = intervals, seconds = seconds,
                 }

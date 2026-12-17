@@ -315,7 +315,7 @@ end
 function UI:BuildScoreTooltip()
     if self.scoreTooltip then return self.scoreTooltip end
     local f=CreateFrame("Frame",nil,UIParent,"BackdropTemplate")
-    f:SetSize(570,550)
+    f:SetSize(730,720)
     f:SetFrameStrata("TOOLTIP")
     f:SetClampedToScreen(true)
     f:EnableMouse(false)
@@ -323,40 +323,45 @@ function UI:BuildScoreTooltip()
     f.itemIcon=f:CreateTexture(nil,"ARTWORK")
     f.itemIcon:SetSize(40,40); f.itemIcon:SetPoint("TOPLEFT",f,"TOPLEFT",15,-14)
     f.itemIcon:SetTexCoord(.07,.93,.07,.93)
-    f.itemName=text(f,"",65,-13,485,18,C.goldBright,"LEFT",true)
-    text(f,"Score breakdown  |  Release Shift for overview",65,-37,485,13,C.muted)
-    f.total=text(f,"",16,-65,538,22,C.goldBright,"LEFT",true)
-    f.calculation=text(f,"",16,-94,538,14,C.muted)
+    f.itemName=text(f,"",65,-13,645,18,C.goldBright,"LEFT",true)
+    text(f,"Why this score?  |  Release Shift for overview",65,-37,645,13,C.muted)
+    f.total=text(f,"",16,-65,698,22,C.goldBright,"LEFT",true)
+    f.calculation=text(f,"",16,-94,698,14,C.muted)
     f.calculation:SetWordWrap(true); f.calculation:SetHeight(32)
     f.factors=CreateFrame("Frame",nil,f); f.factors:SetAllPoints(f)
-    text(f.factors,"Factor",16,-128,325,13,C.goldBright)
-    text(f.factors,"Earned / max",350,-128,105,13,C.goldBright,"RIGHT")
-    text(f.factors,"Not earned",465,-128,89,13,C.goldBright,"RIGHT")
-    divider(f.factors,16,-146,538)
+    text(f.factors,"What affects the score",16,-128,490,14,C.goldBright)
+    text(f.factors,"Earned / max",535,-128,95,13,C.goldBright,"RIGHT")
+    text(f.factors,"Not earned",632,-128,82,13,C.goldBright,"RIGHT")
+    divider(f.factors,16,-146,698)
     f.parts={}
-    for i=1,10 do
-        local y=-151-(i-1)*34
+    for i=1,4 do
+        local y=-151-(i-1)*122
         local row=CreateFrame("Frame",nil,f.factors)
-        row:SetSize(538,32); row:SetPoint("TOPLEFT",f.factors,"TOPLEFT",16,y)
+        row:SetSize(698,118); row:SetPoint("TOPLEFT",f.factors,"TOPLEFT",16,y)
         local bg=row:CreateTexture(nil,"BACKGROUND")
         bg:SetAllPoints(row); bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
         local part={}
-        part.name=text(row,"",4,-1,326,14,C.text)
-        part.detail=text(row,"",4,-16,326,12,C.muted)
-        part.points=text(row,"",333,-7,106,16,C.green,"RIGHT")
-        part.missing=text(row,"",449,-7,85,15,C.warning,"RIGHT")
+        part.name=text(row,"",10,-5,496,16,C.goldBright,"LEFT",true)
+        part.meaning=text(row,"",10,-25,496,13,C.text)
+        part.meaning:SetWordWrap(true); part.meaning:SetHeight(28)
+        part.detail=text(row,"",10,-54,496,13,C.muted)
+        part.detail:SetWordWrap(true); part.detail:SetHeight(30)
+        part.formula=text(row,"",10,-84,496,12,C.muted)
+        part.formula:SetWordWrap(true); part.formula:SetHeight(33)
+        part.points=text(row,"",519,-8,95,19,C.green,"RIGHT")
+        part.missing=text(row,"",616,-9,73,16,C.warning,"RIGHT")
         f.parts[i]=part
     end
     f.rules=CreateFrame("Frame",nil,f); f.rules:SetAllPoints(f)
-    text(f.rules,"Risk caps (applied in order)",16,-502,330,15,C.goldBright)
-    text(f.rules,"Max score",350,-503,105,13,C.muted,"RIGHT")
-    text(f.rules,"Deduction",465,-503,89,13,C.muted,"RIGHT")
-    divider(f.rules,16,-522,538)
-    f.noCaps=text(f.rules,"No active risk caps.",16,-530,538,14,C.muted)
+    text(f.rules,"Extra safety limits",16,-642,490,15,C.goldBright)
+    text(f.rules,"Max score",535,-643,95,13,C.muted,"RIGHT")
+    text(f.rules,"Deduction",632,-643,82,13,C.muted,"RIGHT")
+    divider(f.rules,16,-662,698)
+    f.noCaps=text(f.rules,"No extra safety limits.",16,-670,698,14,C.muted)
     f.caps={}
-    f.notice=text(f,"",16,-135,538,15,C.muted)
+    f.notice=text(f,"",16,-135,698,15,C.muted)
     f.notice:SetWordWrap(true); f.notice:SetHeight(74)
-    f.footer=text(f,"",16,-1,538,12,C.muted)
+    f.footer=text(f,"",16,-1,698,12,C.muted)
     f.footer:ClearAllPoints(); f.footer:SetPoint("BOTTOMLEFT",f,"BOTTOMLEFT",16,12)
     f:Hide()
     self.scoreTooltip=f
@@ -378,7 +383,8 @@ function UI:ShowScoreTooltip(row)
         f.calculation:SetText(string.format("Base: %.2f -> %d rounded  |  Not earned: %.2f  |  Caps: -%d",trace.raw,trace.base,math.max(0,100-trace.raw),trace.base-trace.final))
         for i,part in ipairs(trace.components) do
             local fields=f.parts[i]
-            fields.name:SetText(part.label); fields.detail:SetText(part.detail)
+            fields.name:SetText(part.label); fields.meaning:SetText(part.meaning)
+            fields.detail:SetText(part.detail); fields.formula:SetText(part.formula)
             fields.points:SetText(string.format("%.2f / %g",part.points,part.max))
             fields.points:SetTextColor(unpack(part.points>0 and C.green or C.muted))
             local missing=math.max(0,part.max-part.points)
@@ -387,12 +393,12 @@ function UI:ShowScoreTooltip(row)
         end
         for i,cap in ipairs(trace.caps) do
             if not f.caps[i] then
-                local y=-528-(i-1)*28
+                local y=-668-(i-1)*28
                 local fields={}
-                fields.name=text(f.rules,"",16,y,330,13,C.text)
+                fields.name=text(f.rules,"",16,y,510,13,C.text)
                 fields.name:SetWordWrap(true); fields.name:SetHeight(27)
-                fields.limit=text(f.rules,"",350,y-3,105,14,C.muted,"RIGHT")
-                fields.loss=text(f.rules,"",465,y-3,89,15,C.warning,"RIGHT")
+                fields.limit=text(f.rules,"",535,y-3,95,14,C.muted,"RIGHT")
+                fields.loss=text(f.rules,"",632,y-3,82,15,C.warning,"RIGHT")
                 f.caps[i]=fields
             end
             local fields=f.caps[i]
@@ -407,8 +413,8 @@ function UI:ShowScoreTooltip(row)
             fields.name:Hide(); fields.limit:Hide(); fields.loss:Hide()
         end
         if #trace.caps==0 then f.noCaps:Show() else f.noCaps:Hide() end
-        height=math.max(585,528+#trace.caps*28+54)
-        f.footer:SetText("A cap deducts 0 if the score is already lower. Factor points shown to 2 decimals.")
+        height=math.max(725,668+#trace.caps*28+40)
+        f.footer:SetText("A safety limit only deducts points above its maximum. Values rounded for display.")
     else
         f.factors:Hide(); f.rules:Hide(); f.notice:Show()
         if trace and trace.kind=="zero" then
@@ -426,7 +432,7 @@ function UI:ShowScoreTooltip(row)
     f:SetHeight(height)
     -- Fit the longest set of caps to the user's UI dimensions instead of
     -- overflowing the screen or requiring scrolling away from the item.
-    local scale=math.min(1,math.max(.25,(UIParent:GetHeight()-24)/height),math.max(.25,(UIParent:GetWidth()-24)/570))
+    local scale=math.min(1,math.max(.25,(UIParent:GetHeight()-24)/height),math.max(.25,(UIParent:GetWidth()-24)/730))
     f:SetScale(scale)
     f:ClearAllPoints()
     f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5)
@@ -654,7 +660,7 @@ function UI:Build()
         h:SetScript("OnLeave",function() UI:UpdateSortHeaders() end)
         if current.key=="units" then tooltip(h,"Recommended quantity",{"Your budget limits cost. Sales, competition and tracked stock determine the recommended quantity. Larger opportunities require review.","The complete cheap price tier must still be profitable."}) end
         if current.key=="flipScore" then tooltip(h,"Safety score (0-100)",{
-            "Higher scores favor realistic prices, strong sales demand and good evidence.",
+            "Demand & competition 40p | Margin 25p | Price stability 20p | Sales reliability 15p.",
             "80+ Strong | 65-79 Promising | 40-64 Caution | 0-39 High risk.",
             "Unknown means there is not enough recent sales data. The score is not a guarantee."
         }) end
@@ -708,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.8-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.9-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")

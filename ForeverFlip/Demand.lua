@@ -78,11 +78,11 @@ local function applyCap(trace,maxScore,reason)
     trace.final=math.min(before,maxScore)
     trace.caps[#trace.caps+1]={max=maxScore,reason=reason,lost=before-trace.final}
 end
-local function component(label,max,ratio,detail)
-    return {label=label,max=max,points=max*ratio,detail=detail}
+local function component(label,max,ratio,meaning,detail,formula)
+    return {label=label,max=max,points=max*ratio,meaning=meaning,detail=detail,formula=formula}
 end
--- Risk-first, deliberately not a sale probability. Do not reward large paper
--- profits: use realistic margin buffer, demand and evidence quality instead.
+-- Risk-first, deliberately not a sale probability. These four factors
+-- sum to 100. A critical risk ceiling is a guard, not another weight.
 function D:SafetyScore(op,item,d,now)
     if d.daily==0 then
         local reason="No recent sales detected."
@@ -98,64 +98,76 @@ function D:SafetyScore(op,item,d,now)
     for price,n in pairs(item.levels or {}) do
         if price<=op.sell*1.05 then nearby=nearby+n end
     end
-    -- Cheap tier is being bought. Similar-priced inventory still competes
-    -- with the intended resale; model a portion as additional selling pressure.
-    local marketUnits=qty+math.max(0,nearby-qty)*.25
+    -- Count tracked stock, then add a quarter of remaining near-price
+    -- supply as an illustrative competition burden (not a sale forecast).
+    local held=math.max(0,op.held or 0)
+    local rivals=math.max(0,nearby-qty)
+    local marketUnits=qty+held+rivals*.25
     local days=marketUnits/d.daily
     local liquidity=1/(1+days)
     local cushion=clamp(buffer/.18)
-    local priceFit=average and clamp(1-math.max(0,op.sell/average-1)*3) or .3
+    -- Historical price stability is blended toward neutral when local
+    -- observations are sparse. Price fit never awards separate points:
+    -- it only limits this factor if the proposed sale price is too high.
     local e=op.priceEvidence or {}
-    local stable=e.spread and clamp(1-e.spread/.65) or .35
-    local localEvidence=clamp((e.count or 0)/5)*clamp((e.span or 0)/21600)
-    local backing=clamp((op.support or 0)/math.max(2,qty))
-    local priceEvidence=.45*priceFit+.25*stable*localEvidence+.30*backing
+    local stable=e.spread and clamp(1-e.spread/.65) or .5
+    local localEvidence=e.spread and clamp((e.count or 0)/5)*clamp((e.span or 0)/21600) or 0
+    local historical=.5+(stable-.5)*localEvidence
+    local priceFit=average and clamp(1-math.max(0,op.sell/average-1)*3) or .5
+    local priceQuality=math.min(historical,priceFit)
     local sampleEvidence=clamp(d.sold/15)
-    local confirmed=d.sure and clamp(d.sure/math.max(1,d.sold)) or 0
+    local confirmed=not d.nc and d.sure and clamp(d.sure/math.max(1,d.sold)) or 0
     local coverage=clamp(d.hours/24)
-    local evidence=.35*coverage+.35*sampleEvidence+.20*confirmed+.10*(1-clamp(d.age/86400))
-    local capital=op.fundShare and clamp(1-op.fundShare) or .65
-    local raw=100*(.35*liquidity+.25*cushion+.20*priceEvidence+.15*evidence+.05*capital)
+    local freshness=1-clamp(d.age/86400)
+    local evidencePoints=4*coverage+4*sampleEvidence+4*confirmed+3*freshness
+    local function money(v) return v==math.floor(v) and M.MoneyInput(v) or string.format("%.2fc",v) end
+    local priceDetails=string.format("%s; %d scans over %.1fh. %s",
+        e.spread and string.format("Past lowest asks varied %.1f%%",100*e.spread) or "No prior ask history",
+        e.count or 0,(e.span or 0)/3600,
+        average and string.format("Sell: %.1f%% of recent average (limit = 100%% - 3x premium)",100*op.sell/average) or "No recent average")
+    local priceFormula=string.format("History: 50%% + (%.1f%% stability - 50%%) x %.1f%% confidence (scans/5 x span/6h, each capped at 1). Price limit %.1f%%. Lower value x 20.",
+        stable*100,localEvidence*100,priceFit*100)
+    local components={
+        component("1. Demand & competition",40,liquidity,
+            "How much stock must move compared with daily market sales?",
+            string.format("%g buy + %g held + 25%% of %g rival units = %.2f units. %.2f sold/day. Rivals: remaining stock at up to 105%% of sell price.",qty,held,rivals,marketUnits,d.daily),
+            string.format("40 / (1 + %.4f days of market sales) = %.2f points",days,40*liquidity)),
+        component("2. Profit margin",25,cushion,
+            "Can the price fall without losing money? Uses profit after the 5% AH fee.",
+            string.format("Each: cost %s; conservative sell %s; after fee %s. Net profit / cost = %.2f%% (18%% earns full points).",money(costEach),money(typicalSell),money(netEach),buffer*100),
+            string.format("25 x %.2f%% of full margin target = %.2f points",cushion*100,25*cushion)),
+        component("3. Price stability & realism",20,priceQuality,
+            "Past 3 days: spread = highest / lowest cheapest ask - 1. Stability = 1 - spread / 65% (min 0).",
+            priceDetails,priceFormula),
+        component("4. Sales data reliability",15,evidencePoints/15,
+            "Coverage (4p), sample size (4p), confirmed share (4p), freshness (3p).",
+            string.format("%.1f/24h observed; %g/15 units; %s; %.1f/24h old.",d.hours,d.sold,
+                d.nc and "inferred sales (0 confirmed points)" or (d.sure and string.format("%g/%g confirmed",d.sure,d.sold) or "no confirmed count"),d.age/3600),
+            string.format("Coverage %.2f + sample %.2f + confirmed %.2f + freshness %.2f points. Freshness falls from full at 0h to zero at 24h.",
+                4*coverage,4*sampleEvidence,4*confirmed,3*freshness)),
+    }
+    local raw=0
+    for _,part in ipairs(components) do raw=raw+part.points end
     local score=math.floor(raw+.5)
-    local trace={kind="scored",raw=raw,base=score,final=score,caps={},components={
-        component("Selling speed & competition",35,liquidity,string.format("%g/day | %g buy + 25%% of %g rivals | %.2fd",d.daily,qty,math.max(0,nearby-qty),days)),
-        component("Profit margin buffer",25,cushion,string.format("%.2f%% net margin on cost | 18%% earns full points",buffer*100)),
-        component("Price vs recent sales",9,priceFit,average and string.format("%.1f%% of average | 3x premium penalty",100*op.sell/average) or "No average sale price | 30% fallback"),
-        component("Price stability & history",5,stable*localEvidence,string.format("%s | %d/5 scans | %.1f/6h",e.spread and string.format("%.1f%% spread",100*e.spread) or "No spread (35% fallback)",e.count or 0,(e.span or 0)/3600)),
-        component("Higher price tier support",6,backing,string.format("%g available / %g needed",op.support or 0,math.max(2,qty))),
-        component("Sales data coverage",5.25,coverage,string.format("%.1f / 24 hours observed",d.hours)),
-        component("Number of observed sales",5.25,sampleEvidence,string.format("%g units | 15 earns full points",d.sold)),
-        component("Confirmed sale share",3,confirmed,d.sure and string.format("%g of %g units confirmed",d.sure,d.sold) or "No confirmed sale count"),
-        component("Sales data freshness",1.5,1-clamp(d.age/86400),string.format("%.1fh old | 24h = no points",d.age/3600)),
-        component("Share of available gold",5,capital,op.fundShare and string.format("%.1f%% of available gold spent",100*op.fundShare) or "Available gold unknown | 65% fallback"),
-    }}
+    local trace={kind="scored",raw=raw,base=score,final=score,caps={},components=components,days=days}
     local cap,reason=100,nil
     local function limit(n,why)
         applyCap(trace,n,why)
         if n<cap then cap,reason=n,why end
     end
-    if not average then limit(49,"Missing recent sale price.") end
-    if average and buffer<=0 then limit(15,"Recent sale price would not cover purchase cost and AH fee.") end
-    if average and op.sell>average*1.25 then limit(25,"Suggested price is far above recent sales.")
-    elseif average and op.sell>average*1.10 then limit(59,"Suggested price is above recent sales.") end
-    if buffer<.03 then limit(59,"Very little room for a price drop.") end
-    if days>3 then limit(39,"Large quantity compared with recent market sales.")
-    elseif days>1 then limit(64,"Likely slow to clear planned stock.") end
-    if d.sold<3 then limit(44,"Very few recent sales detected.")
-    elseif d.sold<10 then limit(69,"Limited recent sale evidence.") end
-    if d.nc then limit(79,"Sales of this item are inferred, not confirmed.")
-    elseif not d.sure or d.sure<=0 then limit(79,"No confirmed sales in the data window.") end
-    if not op.historyBased or localEvidence<.5 then limit(84,"Limited independent price scan history.") end
-    if e.spread and e.spread>.50 and (e.count or 0)>=3 then limit(65,"Recent asking prices vary considerably.") end
+    -- Only one ceiling per type of critical risk; ordinary volatility,
+    -- slow demand and thin margins already reduce their factor points.
+    if average and buffer<=0 then limit(15,"Recent sale price would not cover purchase cost and AH fee.")
+    elseif average and op.sell>average*1.25 then limit(25,"Suggested price is over 25% above recent sales.")
+    elseif not average then limit(49,"Missing recent average sale price.") end
     if d.age>12*3600 then limit(49,"Sales data is over 12 hours old.")
-    elseif d.age>4*3600 then limit(74,"Recent sales data is getting old.") end
+    elseif d.sold<3 then limit(59,"Fewer than 3 recent sales detected.")
+    elseif d.nc or not d.sure or d.sure<=0 then limit(79,"No confirmed sales (inferred or unknown).") end
     if op.observedAt then
         local age=math.max(0,now-op.observedAt)
         if age>8*3600 then limit(39,"Auction scan is over 8 hours old.")
         elseif age>2*3600 then limit(59,"Auction scan is over 2 hours old.") end
     end
-    if op.fundShare and op.fundShare>.75 then limit(59,"This purchase ties up most of your gold.")
-    elseif op.fundShare and op.fundShare>.5 then limit(79,"This purchase ties up over half your gold.") end
     score=trace.final
     if score>=80 then reason="Strong demand, realistic price and good sales evidence."
     elseif not reason then
@@ -182,15 +194,10 @@ function D:Enrich(op,item,key,now)
         op.flipScore,op.scoreReason,op.scoreBreakdown=self:SafetyScore(op,item,d,now)
         return
     end
-    local competing=0
-    for price,qty in pairs(item.levels or {}) do
-        if price<=op.sell then competing=competing+qty end
-    end
-    competing=math.max(0,competing-op.units)
-    d.marketHours=(op.units+competing)/d.daily*24
+    op.flipScore,op.scoreReason,op.scoreBreakdown=self:SafetyScore(op,item,d,now)
+    d.marketHours=op.scoreBreakdown.days*24
     d.priceRisk=d.avg and op.sell>d.avg*1.25 or false
     d.label=d.priceRisk and "Price risk" or (d.marketHours<=6 and "Fast" or (d.marketHours<=24 and "Medium" or "Slow"))
-    op.flipScore,op.scoreReason,op.scoreBreakdown=self:SafetyScore(op,item,d,now)
     if op.overLimit then
         -- Never let an oversized speculative purchase rank with the
         -- recommended positions, even if its paper profit is large.
