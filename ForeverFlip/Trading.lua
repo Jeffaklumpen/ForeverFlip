@@ -270,6 +270,48 @@ function L:RecordFee(p,fee)
     p.sales[#p.sales+1]={qty=0,net=0,fee=fee,at=time(),manual=true}
     return true
 end
+-- A lost deposit belongs to a particular listing, not a new purchase.
+-- Its amount is charged only on a verified terminal return/cancel/expiry.
+local function returned(a)
+    return a.status=="Cancelled" or a.status=="Expired" or a.status=="Returned (manual)"
+end
+function L:RecordAuctionFee(p,id,amount,source)
+    local lot,a=self:FindAuction(id)
+    if lot~=p or not a or not returned(a) or a.depositRecorded
+        or type(amount)~="number" or amount<0 or amount%1~=0 then return false end
+    a.depositRecorded=true; a.lostDeposit=amount
+    a.depositNeedsReview=nil
+    if amount>0 then
+        p.lostFees=(p.lostFees or 0)+amount
+        p.sales[#p.sales+1]={qty=0,net=0,fee=amount,at=time(),
+            manual=source~="auto",source=source or "manual",auctionID=id,kind="deposit"}
+    end
+    return true
+end
+function L:RecordLostDeposit(p,a)
+    if not p or not a or not returned(a) or a.depositRecorded then return false end
+    local original=a.originalQty or a.qty
+    local remaining=math.min(a.qty,a.lastOwnedQty or a.qty)
+    local amount
+    if a.deposit~=nil then
+        if remaining==original then amount=a.deposit
+        elseif a.depositUnit~=nil then amount=a.depositUnit*remaining end
+    end
+    if amount==nil then a.depositNeedsReview=true; return false end
+    return self:RecordAuctionFee(p,a.id,amount,"auto")
+end
+function L:AttachDeposit(p,a,quote)
+    if not p or not a or not quote or quote.itemID~=p.itemID
+        or quote.qty~=(a.originalQty or a.qty) or quote.buyout~=a.buyout
+        or type(quote.amount)~="number" or quote.amount<0 or quote.amount%1~=0 then return false end
+    if a.deposit==nil then
+        a.deposit=quote.amount
+        if quote.unit and quote.unit*quote.qty==quote.amount then a.depositUnit=quote.unit end
+        a.depositSource="native"
+    end
+    self:RecordLostDeposit(p,a)
+    return true
+end
 function L:Status(p)
     if self:Remaining(p)==0 then return "Closed" end
     local active,review,last=false,false,nil
@@ -303,7 +345,10 @@ function L:Link(p,row)
         or not row.itemKey or row.itemKey.itemID~=p.itemID or (row.itemKey.itemSuffix or 0)~=0
         or row.status~=0 or row.quantity>self:AvailableToLink(p) or self:IsIgnoredAuction(row.auctionID)
         or self:FindAuction(row.auctionID) then return false end
-    p.auctions[#p.auctions+1]={id=row.auctionID,qty=row.quantity,originalQty=row.quantity,status="Listed",at=time(),buyout=row.buyoutAmount}
+    local a={id=row.auctionID,qty=row.quantity,originalQty=row.quantity,lastOwnedQty=row.quantity,status="Listed",at=time(),buyout=row.buyoutAmount}
+    p.auctions[#p.auctions+1]=a
+    local d=self:DB()
+    if d and d.depositQuotes then self:AttachDeposit(p,a,d.depositQuotes[a.id]) end
     return true
 end
 function L:AuctionStatus(id,status,origin)
@@ -321,6 +366,7 @@ function L:AuctionStatus(id,status,origin)
         if origin=="notification" then a.soldAt=a.soldAt or time() end
     end
     a.status=status
+    if p and returned(a) then self:RecordLostDeposit(p,a) end
     local d=self:DB()
     if status~="Listed" and d and d.owned then
         for i=#d.owned.rows,1,-1 do if d.owned.rows[i].id==id then table.remove(d.owned.rows,i) end end
@@ -373,6 +419,7 @@ function L:SyncOwned(authoritative)
             local id=r.itemKey.itemID
             local p,a=self:FindAuction(r.auctionID)
             if a then
+                if r.status==0 then a.lastOwnedQty=math.min(a.lastOwnedQty or r.quantity,r.quantity) end
                 if positive(r.buyoutAmount) then a.buyout=r.buyoutAmount end
                 if r.status==1 then self:AuctionStatus(r.auctionID,"Sold - record proceeds") end
             elseif self:IsIgnoredAuction(r.auctionID) and r.status==1 then
@@ -410,6 +457,7 @@ function L:SyncOwned(authoritative)
             end
         end
     end
+    if FF.Deposits then FF.Deposits:Resolve(rows) end
     return true
 end
 function L:OwnedSummary(itemID)
@@ -454,12 +502,16 @@ function L:Groups()
     for _,p in ipairs(d and d.lots or {}) do
         local g=byID[p.itemID]
         if not g then
-            g={itemID=p.itemID,name=p.name,icon=p.icon,at=p.at,lots={},qty=0,cost=0,sold=0,proceeds=0,profit=0,remaining=0,remainingCost=0}
+            g={itemID=p.itemID,name=p.name,icon=p.icon,at=p.at,lots={},qty=0,cost=0,sold=0,proceeds=0,profit=0,remaining=0,remainingCost=0,lostFees=0,depositReview=0}
             byID[p.itemID]=g; list[#list+1]=g
         end
         g.lots[#g.lots+1]=p
         g.qty=g.qty+p.qty; g.cost=g.cost+p.cost; g.sold=g.sold+(p.soldQty or 0)
         g.proceeds=g.proceeds+(p.proceeds or 0); g.profit=g.profit+self:Realized(p)
+        g.lostFees=g.lostFees+(p.lostFees or 0)
+        for _,a in ipairs(p.auctions or {}) do
+            if a.depositNeedsReview and not a.depositRecorded then g.depositReview=g.depositReview+1 end
+        end
         g.remaining=g.remaining+self:Remaining(p)
         g.remainingCost=g.remainingCost+p.cost-math.floor(p.cost*(p.soldQty or 0)/p.qty)
     end
@@ -620,7 +672,8 @@ f:SetScript("OnEvent",function(_,event,a,b,c)
     if event=="AUCTION_CANCELED" and a then changed=L:AuctionStatus(a,"Cancelled")
     elseif event=="AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" and c then
         if a==4 then changed=L:AuctionStatus(c,"Sold - record proceeds","notification")
-        elseif a==5 then changed=L:AuctionStatus(c,"Expired") end
+        elseif a==5 then changed=L:AuctionStatus(c,"Expired")
+        elseif a==1 then changed=L:AuctionStatus(c,"Cancelled") end
     elseif event=="OWNED_AUCTIONS_UPDATED" then
         changed=L:SyncOwned(true)
         -- Missing from the owned list is NOT proof of sale or cancellation.

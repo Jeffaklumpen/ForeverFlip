@@ -714,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.12-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.13-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -1295,11 +1295,12 @@ function UI:BuildLedgerDetail(parent)
     self.ledgerOverviewListed=countCard("Listed",175)
     self.ledgerOverviewSold=countCard("Sold",335)
     self.ledgerOverviewCost=tooltipValue(overview,"Total spent", -172)
-    self.ledgerOverviewBuy=tooltipValue(overview,"Average buy price", -197)
-    self.ledgerOverviewPrice=tooltipValue(overview,"Listed price each", -222)
-    self.ledgerOverviewEarned=tooltipValue(overview,"Profit earned", -247,C.green)
+    self.ledgerOverviewBuy=tooltipValue(overview,"Average buy price", -194)
+    self.ledgerOverviewPrice=tooltipValue(overview,"Listed price each", -216)
+    self.ledgerOverviewLost=tooltipValue(overview,"Lost fees", -238,C.warning)
+    self.ledgerOverviewEarned=tooltipValue(overview,"Profit earned", -260,C.green)
     local expected=panel(overview,15,-280,465,78,C.surface,C.gold,"Card")
-    text(expected,"Estimated profit if all sell",15,-10,435,14,C.muted)
+    text(expected,"Additional profit if all sell",15,-10,435,14,C.muted)
     self.ledgerOverviewExpected=text(expected,"-",15,-33,225,25,C.green,"LEFT",true)
     self.ledgerOverviewHint=text(expected,"",240,-31,208,13,C.muted)
     self.ledgerOverviewHint:SetWordWrap(true); self.ledgerOverviewHint:SetHeight(38)
@@ -1339,6 +1340,7 @@ function UI:BuildLedgerDetail(parent)
         UI.ledgerCandidateIndex=(UI.ledgerCandidateIndex or 1)+1; UI:RefreshLedgerDetail()
     end)
     self.ledgerCandidateLabel=text(body,"",15,-215,447,13,C.muted)
+    self.ledgerAuctionDeposit=text(body,"",15,-234,447,13,C.muted)
     self.ledgerQty=edit(body,"Units sold",15,-270,100,"1",{"Record only units that have actually sold."})
     self.ledgerProceeds=edit(body,"Net proceeds",126,-270,170,"0s",{"Enter actual sale proceeds after auction house fee; exclude returned deposits."})
     self.ledgerFees=edit(body,"Lost fees",306,-270,159,"0s",{"Enter any lost deposits or additional fees. Do not double-count the auction fee."})
@@ -1368,14 +1370,22 @@ function UI:BuildLedgerDetail(parent)
     end,true)
     button(body,"Record fee only",170,-341,150,35,function()
         local fee=M.ParseMoney(UI.ledgerFees:GetText(),"s")
-        local ok=fee and FF.Ledger:RecordFee(UI.ledgerSelected,fee)
+        local lot=UI.ledgerSelected
+        local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
+        local returned=a and (a.status=="Cancelled" or a.status=="Expired" or a.status=="Returned (manual)")
+        if returned and a.depositRecorded then
+            UI.ledgerDetailMessage:SetText("This listing's lost deposit is already recorded."); return
+        end
+        local ok
+        if fee and returned then ok=FF.Ledger:RecordAuctionFee(lot,a.id,fee,"manual")
+        elseif fee and fee>0 then ok=FF.Ledger:RecordFee(lot,fee) end
         UI.ledgerDetailMessage:SetText(ok and "Lost fee recorded." or "Enter the actual lost fee first.")
         if ok then UI.ledgerFees:SetText("0s"); UI:RefreshLedger() end
     end)
     button(body,"Mark returned",330,-341,135,35,function()
         local lot=UI.ledgerSelected; local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
         if a and (a.status=="Listed" or a.status=="Unknown - verify") then
-            a.status="Returned (manual)"; a.manual=true
+            FF.Ledger:AuctionStatus(a.id,"Returned (manual)"); a.manual=true
             UI.ledgerDetailMessage:SetText("Marked returned manually. No sale recorded."); UI:RefreshLedger()
         else UI.ledgerDetailMessage:SetText("Select a linked auction that was actually cancelled or returned.") end
     end)
@@ -1600,8 +1610,9 @@ function UI:RefreshLedgerOverview(g)
     elseif g.owned.qty==g.remaining then status="All remaining items listed"
     else status=g.owned.qty.." listed  |  "..g.notListed.." not currently listed" end
     if g.status=="Check sales" then status="Sale needs recording" end
+    if (g.depositReview or 0)>0 then status=g.depositReview.." lost deposit(s) need review - More options" end
     self.ledgerDetailInfo:SetText(status)
-    self.ledgerDetailInfo:SetTextColor(unpack(g.missing>0 and C.warning or C.muted))
+    self.ledgerDetailInfo:SetTextColor(unpack((g.missing>0 or (g.depositReview or 0)>0) and C.warning or C.muted))
     self.ledgerOverviewBought:SetText(tostring(g.qty))
     self.ledgerOverviewListed:SetText(known and tostring(g.owned.qty) or "-")
     self.ledgerOverviewSold:SetText(tostring(g.sold))
@@ -1615,11 +1626,12 @@ function UI:RefreshLedgerOverview(g)
         if g.owned.noPrice then price=price.."*" end
     end
     self.ledgerOverviewPrice:SetText(price)
+    self.ledgerOverviewLost:SetText(money(g.lostFees or 0))
     self.ledgerOverviewEarned:SetText(signedMoney(g.profit))
     self.ledgerOverviewEarned:SetTextColor(unpack(g.profit>=0 and C.green or C.warning))
     self.ledgerOverviewExpected:SetText(g.expectedListedProfit~=nil and signedMoney(g.expectedListedProfit) or "-")
     self.ledgerOverviewExpected:SetTextColor(unpack(g.expectedListedProfit and (g.expectedListedProfit>=0 and C.green or C.warning) or C.muted))
-    self.ledgerOverviewHint:SetText(g.expectedListedProfit~=nil and "AH fee included." or
+    self.ledgerOverviewHint:SetText(g.expectedListedProfit~=nil and ("Total profit: "..signedMoney(g.profit+g.expectedListedProfit)) or
         (g.remaining==0 and "Nothing left to sell." or (g.missing>0 and "Missing purchase cost." or "Available when all remaining items are listed.")))
     local w=g.watch or {}
     self.ledgerOverviewMarket:SetText(w.low and (money(w.low).." | "..math.floor((w.age or 0)/60).."m ago") or "-")
@@ -1670,6 +1682,12 @@ function UI:RefreshLedgerDetail()
     self.ledgerAuctionIndex=math.max(1,((self.ledgerAuctionIndex or 1)-1)%math.max(1,#auctions)+1)
     local a=auctions[self.ledgerAuctionIndex]
     self.ledgerAuctionLabel:SetText(a and (a.status.."  |  "..a.qty.." units  |  "..(a.buyout and money(a.buyout).." buyout  |  " or "")..self.ledgerAuctionIndex.."/"..#auctions) or "No listing linked yet")
+    local depositText="Deposit: not known"
+    if a and a.depositRecorded then depositText="Lost deposit recorded: "..money(a.lostDeposit or 0)
+    elseif a and a.depositNeedsReview then depositText="Lost deposit unknown - enter actual fee"
+    elseif a and a.deposit~=nil then depositText="Posting deposit: "..money(a.deposit) end
+    self.ledgerAuctionDeposit:SetText(a and depositText or "")
+    self.ledgerAuctionDeposit:SetTextColor(unpack(a and a.depositNeedsReview and C.warning or C.muted))
     if a and a.status=="Sold - record proceeds" then self.ledgerQty:SetText(tostring(a.qty)) end
     local candidates=l:Candidates(p)
     self.ledgerCandidateIndex=((self.ledgerCandidateIndex or 1)-1)%math.max(1,#candidates)+1
