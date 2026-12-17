@@ -128,6 +128,71 @@ function L:DB()
     return d
 end
 
+-- Removing a flip is a bookkeeping operation only. Keep minimal listing
+-- identities so a later owned-auction refresh or sale mail cannot recreate
+-- the deleted flip or attach its auctions to another purchase.
+function L:IsIgnoredAuction(id)
+    local d=self:DB()
+    return d and d.ignoredAuctions and d.ignoredAuctions[id]~=nil or false
+end
+function L:DeleteLots(ids,groupItemID)
+    local d=self:DB()
+    if not d or type(ids)~="table" or #ids==0 then return false,"No flip selected." end
+    local wanted,found={},{}
+    for _,id in ipairs(ids) do
+        if not positive(id) or wanted[id] then return false,"Invalid purchase selection." end
+        wanted[id]=true
+    end
+    for _,p in ipairs(d.lots) do
+        if wanted[p.id] then
+            if groupItemID and p.itemID~=groupItemID then return false,"The flip changed. Reopen it." end
+            found[p.id]=p
+        elseif groupItemID and p.itemID==groupItemID then
+            return false,"The flip changed. Reopen it before deleting."
+        end
+    end
+    for id in pairs(wanted) do
+        if not found[id] then return false,"The purchase no longer exists." end
+    end
+    d.ignoredAuctions=d.ignoredAuctions or {}
+    d.ignoredPurchases=d.ignoredPurchases or {}
+    d.ignoredManualSales=d.ignoredManualSales or {}
+    local removedAt=time()
+    local name,firstAt
+    for _,p in pairs(found) do
+        name=p.name; firstAt=math.min(firstAt or removedAt,p.at or removedAt)
+        if p.kind=="item" and p.auctionID then d.ignoredPurchases[p.auctionID]=true end
+        for _,a in ipairs(p.auctions or {}) do
+            local imported=false
+            for _,sale in ipairs(p.sales or {}) do
+                if sale.auctionID==a.id and sale.source=="mail" then imported=true end
+            end
+            d.ignoredAuctions[a.id]={id=a.id,name=p.name,itemID=p.itemID,
+                qty=a.qty,originalQty=a.originalQty or a.qty,buyout=a.buyout,
+                at=a.at,status=a.status,soldAt=a.soldAt,soldSeenAt=a.soldSeenAt,
+                imported=imported and a.status=="Reconciled",removedAt=removedAt}
+        end
+        for _,sale in ipairs(p.sales or {}) do
+            if sale.manual and positive(sale.qty) then
+                d.ignoredManualSales[#d.ignoredManualSales+1]={name=p.name,qty=sale.qty,net=sale.net,at=sale.at}
+            end
+        end
+    end
+    if groupItemID then
+        -- Also forget current unlinked listings for this entire item group.
+        -- Retain the physical owned snapshot for purchase-risk calculations.
+        for _,r in ipairs(d.owned and d.owned.rows or {}) do
+            if r.itemID==groupItemID and not d.ignoredAuctions[r.id] then
+                d.ignoredAuctions[r.id]={id=r.id,name=name,itemID=groupItemID,qty=r.qty,
+                    originalQty=r.qty,buyout=r.buyout,at=firstAt,status="Listed",removedAt=removedAt}
+            end
+        end
+    end
+    for i=#d.lots,1,-1 do
+        if wanted[d.lots[i].id] then table.remove(d.lots,i) end
+    end
+    return true,#ids
+end
 function L:RecoverPending()
     local d=self:DB()
     if not d then return end
@@ -166,6 +231,7 @@ function L:ConfirmedPurchase(op,qty,cost,kind,auctionID)
     local d=self:DB()
     if not d then return end
     if kind=="item" and auctionID then
+        if d.ignoredPurchases and d.ignoredPurchases[auctionID] then return nil end
         for _,p in ipairs(d.lots) do
             if p.kind=="item" and p.auctionID==auctionID then return nil end
         end
@@ -235,12 +301,17 @@ end
 function L:Link(p,row)
     if not p or not row or not positive(row.auctionID) or not positive(row.quantity)
         or not row.itemKey or row.itemKey.itemID~=p.itemID or (row.itemKey.itemSuffix or 0)~=0
-        or row.status~=0 or row.quantity>self:AvailableToLink(p) or self:FindAuction(row.auctionID) then return false end
+        or row.status~=0 or row.quantity>self:AvailableToLink(p) or self:IsIgnoredAuction(row.auctionID)
+        or self:FindAuction(row.auctionID) then return false end
     p.auctions[#p.auctions+1]={id=row.auctionID,qty=row.quantity,originalQty=row.quantity,status="Listed",at=time(),buyout=row.buyoutAmount}
     return true
 end
 function L:AuctionStatus(id,status,origin)
     local p,a=self:FindAuction(id)
+    if not a then
+        local d=self:DB()
+        a=d and d.ignoredAuctions and d.ignoredAuctions[id]
+    end
     if not a or a.status=="Reconciled" then return false end
     -- Do not let a stale owned list reverse a terminal event.
     if a.status=="Cancelled" or a.status=="Expired" or a.status=="Returned (manual)" then return false end
@@ -304,10 +375,14 @@ function L:SyncOwned(authoritative)
             if a then
                 if positive(r.buyoutAmount) then a.buyout=r.buyoutAmount end
                 if r.status==1 then self:AuctionStatus(r.auctionID,"Sold - record proceeds") end
+            elseif self:IsIgnoredAuction(r.auctionID) and r.status==1 then
+                self:AuctionStatus(r.auctionID,"Sold - record proceeds")
             end
             if r.status==0 then
                 owned[#owned+1]={id=r.auctionID,itemID=id,qty=r.quantity,buyout=r.buyoutAmount}
-                byItem[id]=byItem[id] or {}; byItem[id][#byItem[id]+1]=r
+                if not self:IsIgnoredAuction(r.auctionID) then
+                    byItem[id]=byItem[id] or {}; byItem[id][#byItem[id]+1]=r
+                end
             end
         end
     end
@@ -341,7 +416,7 @@ function L:OwnedSummary(itemID)
     local d=self:DB(); local snap=d and d.owned
     local s={qty=0,count=0,known=snap~=nil,at=snap and snap.at,marketKey=snap and snap.marketKey,gross=0,netEstimate=0}
     for _,r in ipairs(snap and snap.rows or {}) do
-        if r.itemID==itemID then
+        if r.itemID==itemID and not self:IsIgnoredAuction(r.id) then
             s.qty=s.qty+r.qty; s.count=s.count+1
             if positive(r.buyout) then
                 -- OwnedAuctionInfo buyout is the buyout for the actual auction.
@@ -356,15 +431,17 @@ function L:OwnedSummary(itemID)
 end
 function L:Exposure()
     local d=self:DB()
-    local remaining,listed={},{}
+    local remaining,listed,ignored={},{},{}
     if not d then return remaining end
     for _,p in ipairs(d.lots) do
         remaining[p.itemID]=(remaining[p.itemID] or 0)+math.max(0,self:Remaining(p))
     end
     for _,r in ipairs(d.owned and d.owned.rows or {}) do
-        listed[r.itemID]=(listed[r.itemID] or 0)+r.qty
+        local target=self:IsIgnoredAuction(r.id) and ignored or listed
+        target[r.itemID]=(target[r.itemID] or 0)+r.qty
     end
     for id,n in pairs(listed) do remaining[id]=math.max(n,remaining[id] or 0) end
+    for id,n in pairs(ignored) do remaining[id]=(remaining[id] or 0)+n end
     -- Unconfirmed requests may already be purchases. Reserve their
     -- quantities until the player resolves them.
     for _,p in pairs(d.pending) do
@@ -496,7 +573,7 @@ function L:Candidates(p)
     for _,r in ipairs(self:OwnedRows()) do
         if r.itemKey and r.itemKey.itemID==p.itemID and (r.itemKey.itemSuffix or 0)==0
             and r.status==0 and positive(r.quantity) and r.quantity<=self:AvailableToLink(p)
-            and not self:FindAuction(r.auctionID) then result[#result+1]=r end
+            and not self:IsIgnoredAuction(r.auctionID) and not self:FindAuction(r.auctionID) then result[#result+1]=r end
     end
     return result
 end

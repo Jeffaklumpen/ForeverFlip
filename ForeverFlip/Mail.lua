@@ -202,6 +202,20 @@ local function stillListed(d,a,r)
     for _,row in ipairs(owned.rows or {}) do if row.id==a.id then return true end end
     return false
 end
+local function deletedMatch(d,r)
+    -- Same-name, same-price paid mail could belong to an intentionally
+    -- forgotten auction. Keep ambiguous mail manual, never reassign it.
+    for _,a in pairs(d and d.ignoredAuctions or {}) do
+        if a.name==r.name and not a.imported and a.status~="Cancelled" and a.status~="Expired"
+            and a.status~="Returned (manual)" and r.arrived<=(a.removedAt or r.arrived)+7*DAY
+            and matches(a,r) and not stillListed(d,a,r) then return true end
+    end
+    for _,sale in ipairs(d and d.ignoredManualSales or {}) do
+        if sale.name==r.name and sale.qty==r.qty and sale.net==r.net
+            and sale.at and sale.at>=r.arrived-120 then return true end
+    end
+    return false
+end
 function Mail:AutoRecordSales()
     local rows=self:Available()
     if #rows==0 then return 0 end
@@ -210,7 +224,7 @@ function Mail:AutoRecordSales()
     local edges,degree={},{}
     for _,r in ipairs(rows) do
         if r.key then
-            local choices,blocked={},false
+            local choices,blocked={},deletedMatch(d,r)
             for _,g in ipairs(groups) do
                 if g.name==r.name then
                     for _,p in ipairs(g.lots) do

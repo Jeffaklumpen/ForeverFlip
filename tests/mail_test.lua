@@ -178,3 +178,22 @@ db.mailJournal=nil
 db.mailUsed={{key=old.key,expires=old.expires}}
 assert(Mail:AutoRecordSales()==0 and migrated.soldQty==0)
 print("Offline sale recording, Open All, persistent invoice cache, owned refresh, delayed data, legacy deduplication and false-positive guards passed")
+
+-- Deletion must not allow a paid invoice for a forgotten auction to be
+-- assigned automatically to another remaining purchase of the same item.
+FF.character={}
+now=now+1000
+local forgotten,forgottenID=list(1,39000)
+local retained,retainedID=list(1,39000)
+assert(L:DeleteLots({forgotten.id}))
+assert(L:IsIgnoredAuction(forgottenID))
+now=now+3600
+inbox={{gross=39000,arrived=now}}
+assert(Mail:AutoRecordSales()==0 and retained.soldQty==0)
+-- Once the forgotten listing is known to be cancelled, the exact invoice
+-- can belong to the remaining linked listing.
+assert(L:AuctionStatus(forgottenID,"Cancelled"))
+assert(Mail:AutoRecordSales()==1 and retained.soldQty==1)
+assert(L:DeleteLots({retained.id},op.id))
+assert(Mail:AutoRecordSales()==0 and #L:Groups()==0)
+print("Forgotten listing invoice ambiguity and mail deduplication after deletion passed")

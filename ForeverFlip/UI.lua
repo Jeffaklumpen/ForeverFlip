@@ -714,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.10-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.11-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -1312,8 +1312,9 @@ function UI:BuildLedgerDetail(parent)
     self.ledgerOverviewMore=button(overview,"More options",248,-492,232,39,function()
         UI.ledgerAdvanced=true; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
     end)
-    self.ledgerOverviewAdd=button(overview,"Add missing purchases",15,-540,465,36,function() UI:ShowAddPurchase() end,true)
+    self.ledgerOverviewAdd=button(overview,"Add missing purchases",15,-540,222,36,function() UI:ShowAddPurchase() end,true)
     self.ledgerOverviewAdd:Hide()
+    self.ledgerDeleteGroup=button(overview,"Delete flip",248,-540,232,36,function() UI:ShowDeleteFlip(true) end)
     overview:Hide()
 
     self.ledgerDetailBody=CreateFrame("Frame",nil,p); self.ledgerDetailBody:SetAllPoints(p)
@@ -1410,9 +1411,10 @@ function UI:BuildLedgerDetail(parent)
         UI:OpenLedgerDetail(group.lots[idx%#group.lots+1],false,true)
     end)
     self.ledgerAddPurchase=button(body,"Add purchase",240,-445,225,34,function() UI:ShowAddPurchase() end,true)
-    self.ledgerBackToOverview=button(body,"Back to overview",15,-497,450,34,function()
+    self.ledgerBackToOverview=button(body,"Back to overview",15,-497,215,34,function()
         UI.ledgerAdvanced=false; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
     end)
+    self.ledgerDeletePurchase=button(body,"Delete purchase",240,-497,225,34,function() UI:ShowDeleteFlip(false) end)
     local add=panel(p,10,-100,475,315,C.root,C.gold,"Ornate")
     self.addPurchasePanel=add; add:SetFrameLevel(p:GetFrameLevel()+15); add:EnableMouse(true)
     text(add,"Add missing purchase",15,-15,400,20,C.goldBright)
@@ -1490,7 +1492,64 @@ function UI:BuildLedgerDetail(parent)
         if lot and lot.status~="Awaiting confirmation" then FF.Ledger:Fail(lot.id,false); UI.ledgerDetail:Hide(); UI:RefreshLedger()
         else UI.ledgerDetailMessage:SetText("Wait for the purchase response first.") end
     end)
+    local deletion=panel(p,0,0,495,599,C.root,C.gold,"Ornate")
+    self.ledgerDeletePanel=deletion
+    deletion:SetFrameLevel(p:GetFrameLevel()+25); deletion:EnableMouse(true)
+    self.ledgerDeleteTitle=text(deletion,"Delete flip?",20,-24,455,23,C.goldBright,"LEFT",true)
+    self.ledgerDeleteName=text(deletion,"",20,-64,455,18,C.text)
+    self.ledgerDeleteName:SetWordWrap(true); self.ledgerDeleteName:SetHeight(49)
+    self.ledgerDeleteSummary=text(deletion,"",20,-125,455,16,C.text)
+    self.ledgerDeleteSummary:SetWordWrap(true); self.ledgerDeleteSummary:SetHeight(64)
+    local warn=text(deletion,"This removes the recorded purchases, sales and profit from My Flips. It does not cancel auctions or change your inventory or gold. This cannot be undone.",20,-201,455,16,C.warning)
+    warn:SetWordWrap(true); warn:SetHeight(96)
+    self.ledgerDeleteMessage=text(deletion,"",20,-305,455,14,C.warning)
+    self.ledgerDeleteMessage:SetWordWrap(true); self.ledgerDeleteMessage:SetHeight(54)
+    self.ledgerDeleteCancel=button(deletion,"Cancel",20,-374,218,42,function()
+        UI.ledgerDeleteSelection=nil; deletion:Hide()
+    end)
+    self.ledgerDeleteConfirm=button(deletion,"Delete",247,-374,228,42,function() UI:ConfirmDeleteFlip() end,true)
+    deletion:Hide()
+    p:HookScript("OnHide",function()
+        UI.ledgerDeleteSelection=nil
+        deletion:Hide()
+    end)
     p:Hide()
+end
+function UI:ShowDeleteFlip(entireGroup)
+    local lot=self.ledgerSelected
+    local group=self:CurrentLedgerGroup()
+    if not lot or not group or self.ledgerSelectedPending then return end
+    local ids={}
+    local count,units,cost=0,0,0
+    for _,p in ipairs(entireGroup and group.lots or {lot}) do
+        ids[#ids+1]=p.id
+        count=count+1; units=units+p.qty; cost=cost+p.cost
+    end
+    self.ledgerDeleteSelection={ids=ids,groupItemID=entireGroup and group.itemID or nil}
+    self.ledgerDeleteTitle:SetText(entireGroup and "Delete this flip?" or "Delete this purchase?")
+    self.ledgerDeleteName:SetText(group.name)
+    self.ledgerDeleteSummary:SetText(string.format("%d purchase(s) | %d units | %s spent",count,units,money(cost)))
+    self.ledgerDeleteMessage:SetText("")
+    self.ledgerDeleteConfirm:SetText(entireGroup and "Delete flip" or "Delete purchase")
+    self.ledgerDeletePanel:SetHeight(self.ledgerDetail:GetHeight())
+    self.ledgerDeletePanel:Show()
+end
+function UI:ConfirmDeleteFlip()
+    local selected=self.ledgerDeleteSelection
+    if not selected or not self.ledgerDeletePanel:IsShown() then return end
+    local ok,result=FF.Ledger:DeleteLots(selected.ids,selected.groupItemID)
+    if not ok then
+        self.ledgerDeleteMessage:SetText(result or "Could not delete the purchase.")
+        return
+    end
+    self.ledgerDeleteSelection=nil
+    self.ledgerMailInvoice=nil; self.groupMailInvoice=nil
+    self.ledgerDeletePanel:Hide()
+    self.ledgerDetail:Hide()
+    self.ledgerSelected=nil; self.ledgerSelectedPending=nil
+    if FF.Print then FF:Print(result.." purchase record(s) removed from My Flips.") end
+    -- Recompute both accounting totals and the Discover stock/score advice.
+    self:Refresh(true)
 end
 function UI:CurrentLedgerGroup()
     local id=self.ledgerSelected and self.ledgerSelected.itemID
@@ -1519,6 +1578,8 @@ function UI:OpenLedgerGroup(group)
 end
 function UI:OpenLedgerDetail(p,pending,advanced)
     self.ledgerMailInvoice=nil; self.groupMailInvoice=nil
+    self.ledgerDeleteSelection=nil
+    if self.ledgerDeletePanel then self.ledgerDeletePanel:Hide() end
     if self.addPurchasePanel then self.addPurchasePanel:Hide() end
     if self.groupSalePanel then self.groupSalePanel:Hide() end
     self.ledgerSelected,self.ledgerSelectedPending=p,pending
@@ -1573,7 +1634,7 @@ function UI:RefreshLedgerOverview(g)
         self.ledgerDetail:SetHeight(599)
     else
         self.ledgerOverviewAdd:Hide()
-        self.ledgerDetail:SetHeight(554)
+        self.ledgerDetail:SetHeight(599)
     end
     if g.remaining<=0 or g.missing>0 then self.ledgerOverviewSale:Disable() else self.ledgerOverviewSale:Enable() end
 end

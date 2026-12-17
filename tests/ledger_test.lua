@@ -99,3 +99,40 @@ assert(L:RecordGroupSale(rabbit.id,1,17005))
 g=L:Groups()[1]
 assert(g.sold==3 and g.profit==21015 and g.expectedListedProfit==21015)
 print("Five native purchases, deduplication, accurate listing prices, legacy purchase recovery and removal of return filter passed")
+
+-- Deleting a purchase or group removes only local history and preserves
+-- the actual owned snapshot as well as unrelated/unconfirmed records.
+FF.character={}
+local deleted=L:ConfirmedPurchase(rabbit,1,10000,"item",900)
+local keep=L:ConfirmedPurchase(rabbit,1,12000,"item",901)
+local other=L:ConfirmedPurchase(op,1,80000,"item",902)
+local pending=L:Begin(rabbit,1,10000,"item",903)
+owned={
+    {auctionID=910,itemKey={itemID=rabbit.id},quantity=1,status=0,buyoutAmount=17900},
+    {auctionID=911,itemKey={itemID=rabbit.id},quantity=1,status=0,buyoutAmount=17900},
+}
+assert(L:SyncOwned(true))
+local removedAuction=deleted.auctions[1].id
+local retainedAuction=keep.auctions[1].id
+-- Reject incomplete or stale group confirmations atomically.
+assert(not L:DeleteLots({deleted.id},rabbit.id))
+assert(not L:DeleteLots({deleted.id,9999}))
+assert(#L:DB().lots==3)
+assert(L:DeleteLots({deleted.id}))
+assert(L:GroupByID(rabbit.id).qty==1 and L:GroupByID(rabbit.id).cost==12000)
+assert(L:IsIgnoredAuction(removedAuction) and L:FindAuction(retainedAuction)==keep)
+assert(not L:FindAuction(removedAuction) and #L:DB().owned.rows==2)
+assert(L:OwnedSummary(rabbit.id).qty==1 and L:Exposure()[rabbit.id]==3) -- includes ignored listing and pending
+assert(L:SyncOwned(true) and L:GroupByID(rabbit.id).owned.qty==1)
+assert(not L:ConfirmedPurchase(rabbit,1,10000,"item",900))
+local fresh=L:ConfirmedPurchase(rabbit,1,13000,"item",904)
+assert(L:SyncOwned(true) and #fresh.auctions==0 and #L:Candidates(fresh)==0)
+assert(not L:Link(fresh,owned[1]) and not L:Link(fresh,owned[2]))
+assert(L:AuctionStatus(retainedAuction,"Sold - record proceeds"))
+assert(L:ReconcileAuction(keep,retainedAuction,17005,0,1))
+assert(L:Stats().realized==5005)
+assert(L:DeleteLots({keep.id,fresh.id},rabbit.id))
+assert(not L:GroupByID(rabbit.id) and L:GroupByID(op.id).qty==other.qty)
+assert(L:Stats().realized==0 and L:Stats().invested==other.cost and L:DB().pending[pending])
+assert(L:SyncOwned(true) and not L:GroupByID(rabbit.id))
+print("Safe individual and group deletion, totals, pending purchases, duplicate events and ignored auction refresh passed")

@@ -2,11 +2,12 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.7.10-alpha — offline sale matching and a persistent paid-mail journal for rapid mailbox collection.** All purchases require native WoW confirmation. No background purchases.
+**Version 0.7.11-alpha — delete an entire item flip or an individual purchase from My Flips.** All purchases require native WoW confirmation. No background purchases.
 
 
 ## My Flips
 
+- To remove an item group, open the row in **My Flips**, click **Delete flip**, and confirm. To remove just one purchase from that group, use **More options**, navigate to the correct purchase, and click **Delete purchase**. Deletion permanently removes the selected purchase(s), sales, and realized profit from the ledger, and immediately updates totals. It never cancels AH listings, takes mail, changes bags, or refunds gold. Known deleted listing/purchase IDs and minimal mail-matching markers are retained to prevent automatic re-import or incorrect relinking; physical owned listings still count for purchase-risk calculations. Pending purchase requests can be discarded separately after verification.
 - Click an item to see all its purchases together: number bought/listed/sold, total spent, average buy price, listing price, actual profit earned and estimated profit if all remaining units sell. The estimate uses the actual listed buyouts minus the AH fee and remaining purchase cost; it is hidden for missing purchase costs or partially listed stock. **Record sale** opens a simple quantity and received-gold form; the player confirms actual proceeds, and the ledger allocates them across matching purchase lots, prioritizing server-confirmed sold auctions. The form refuses active listings that cannot be matched to a sale. Use sale mail to fill a unique matching invoice, or enter the real amount manually. **More options** contains the individual auction/purchase linking, lost fees and other advanced corrections. Existing data are preserved.
 - Open the native Auctions tab or use **Refresh listings** to load the actual owned auctions. **Listed** shows the active quantity and **Listed each** shows buyout price per unit (a range if prices differ). The snapshot time is displayed. The listings may include stock of the same item acquired outside ForeverFlip.
 - Native buyout and commodity confirmation hooks observe purchases of items already being flipped, even after the ForeverFlip buy review closes. A purchase is added only when matching server confirmation arrives; item buyout IDs are deduplicated. No protected buy call is made.
