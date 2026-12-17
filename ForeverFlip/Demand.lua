@@ -33,30 +33,101 @@ function D:Lookup(id,category,key,now)
         last=number(r.last) and r.last<=now and r.last or nil,
         age=math.max(0,now-data.at)}
 end
+local function clamp(n) return math.max(0,math.min(1,n)) end
+-- Risk-first, deliberately not a sale probability. Do not reward large paper
+-- profits: use realistic margin buffer, demand and evidence quality instead.
+function D:SafetyScore(op,item,d,now)
+    if d.daily==0 then return 0,"No recent sales detected." end
+    local qty=math.max(1,op.units)
+    local costEach=op.cost/qty
+    local average=d.avg
+    local typicalSell=math.min(op.sell,average or op.sell)
+    local netEach=typicalSell-math.ceil(typicalSell*M.AH_FEE_PCT/100)
+    local buffer=(netEach-costEach)/math.max(1,costEach)
+    local nearby=0
+    for price,n in pairs(item.levels or {}) do
+        if price<=op.sell*1.05 then nearby=nearby+n end
+    end
+    -- Cheap tier is being bought. Similar-priced inventory still competes
+    -- with the intended resale; model a portion as additional selling pressure.
+    local marketUnits=qty+math.max(0,nearby-qty)*.25
+    local days=marketUnits/d.daily
+    local liquidity=1/(1+days)
+    local cushion=clamp(buffer/.18)
+    local priceFit=average and clamp(1-math.max(0,op.sell/average-1)*3) or .3
+    local e=op.priceEvidence or {}
+    local stable=e.spread and clamp(1-e.spread/.65) or .35
+    local localEvidence=clamp((e.count or 0)/5)*clamp((e.span or 0)/21600)
+    local backing=clamp((op.support or 0)/math.max(2,qty))
+    local priceEvidence=.45*priceFit+.25*stable*localEvidence+.30*backing
+    local sampleEvidence=clamp(d.sold/15)
+    local confirmed=d.sure and clamp(d.sure/math.max(1,d.sold)) or 0
+    local coverage=clamp(d.hours/24)
+    local evidence=.35*coverage+.35*sampleEvidence+.20*confirmed+.10*(1-clamp(d.age/86400))
+    local capital=op.fundShare and clamp(1-op.fundShare) or .65
+    local score=math.floor(100*(.35*liquidity+.25*cushion+.20*priceEvidence+.15*evidence+.05*capital)+.5)
+    local cap,reason=100,nil
+    local function limit(n,why)
+        if n<cap then cap,reason=n,why end
+    end
+    if not average then limit(49,"Missing recent sale price.") end
+    if average and buffer<=0 then limit(15,"Recent sale price would not cover purchase cost and AH fee.") end
+    if average and op.sell>average*1.25 then limit(25,"Suggested price is far above recent sales.")
+    elseif average and op.sell>average*1.10 then limit(59,"Suggested price is above recent sales.") end
+    if buffer<.03 then limit(59,"Very little room for a price drop.") end
+    if days>3 then limit(39,"Large quantity compared with recent market sales.")
+    elseif days>1 then limit(64,"Likely slow to clear planned stock.") end
+    if d.sold<3 then limit(44,"Very few recent sales detected.")
+    elseif d.sold<10 then limit(69,"Limited recent sale evidence.") end
+    if d.nc then limit(79,"Sales of this item are inferred, not confirmed.")
+    elseif not d.sure or d.sure<=0 then limit(79,"No confirmed sales in the data window.") end
+    if not op.historyBased or localEvidence<.5 then limit(84,"Limited independent price scan history.") end
+    if e.spread and e.spread>.50 and (e.count or 0)>=3 then limit(65,"Recent asking prices vary considerably.") end
+    if d.age>12*3600 then limit(49,"Sales data is over 12 hours old.")
+    elseif d.age>4*3600 then limit(74,"Recent sales data is getting old.") end
+    if op.observedAt then
+        local age=math.max(0,now-op.observedAt)
+        if age>8*3600 then limit(39,"Auction scan is over 8 hours old.")
+        elseif age>2*3600 then limit(59,"Auction scan is over 2 hours old.") end
+    end
+    if op.fundShare and op.fundShare>.75 then limit(59,"This purchase ties up most of your gold.")
+    elseif op.fundShare and op.fundShare>.5 then limit(79,"This purchase ties up over half your gold.") end
+    score=math.min(score,cap)
+    if score>=80 then reason="Strong demand, realistic price and good sales evidence."
+    elseif not reason then
+        if score>=65 then reason="Useful sales evidence and a reasonable price buffer."
+        elseif days>1 then reason="Demand is limited compared with planned stock."
+        elseif cushion<.5 then reason="A smaller price drop could erase the estimated profit."
+        else reason="Market evidence is useful but not conclusive." end
+    end
+    return score,reason
+end
 function D:Enrich(op,item,key,now)
     local d,why=self:Lookup(op.id,op.category,key,now)
     op.demand,op.demandState=d,why
+    op.flipScore,op.scoreReason=nil,nil
     if not d then return end
     op.soldPerDay=d.daily
-    if d.daily==0 then d.label="No sales"; op.flipScore=0; return end
+    if d.daily==0 then d.label="No sales"; op.flipScore=0; op.scoreReason="No recent sales detected."; return end
     local competing=0
     for price,qty in pairs(item.levels or {}) do
         if price<=op.sell then competing=competing+qty end
     end
-    -- Existing listings ahead of us plus our planned quantity; no new supply
-    -- or price elasticity in this rough market-volume estimate.
     competing=math.max(0,competing-op.units)
     d.marketHours=(op.units+competing)/d.daily*24
     d.priceRisk=d.avg and op.sell>d.avg*1.25 or false
     d.label=d.priceRisk and "Price risk" or (d.marketHours<=6 and "Fast" or (d.marketHours<=24 and "Medium" or "Slow"))
-    local liquidity=1/(1+d.marketHours/24)
-    local profit=math.max(0,op.net or 0)
-    local margin=profit/(profit+10000) -- absolute estimated gold profit; one gold is the midpoint
-    local coverage=d.hours/24
-    local confidence=d.nc and .7 or 1
-    local score=math.floor(100*(.65*liquidity+.20*margin+.15*coverage)*confidence+.5)
-    op.flipScore=d.priceRisk and math.min(25,score) or score
+    op.flipScore,op.scoreReason=self:SafetyScore(op,item,d,now)
     if d.priceRisk then d.marketHours=nil end
+end
+-- Stable, easily read labels. Unknown is never mistaken for a score of zero.
+function D.ScorePresentation(op)
+    local v=op.flipScore
+    if v==nil then return "-","Unknown","muted" end
+    if v>=80 then return tostring(v),"Strong","green" end
+    if v>=65 then return tostring(v),"Promising","gold" end
+    if v>=40 then return tostring(v),"Caution","warning" end
+    return tostring(v),"High risk","risk"
 end
 -- Presentation is deliberately independent of the ranking score. The
 -- player should be able to understand a row without knowing the formula.

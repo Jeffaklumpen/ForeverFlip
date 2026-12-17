@@ -53,4 +53,36 @@ results=M.Find(m,s,100000)
 assert(#results==2)
 s.minSold=100
 assert(#M.Find(m,s,100000)==0)
+-- Strong safety ratings need realistic prices, recent data, market volume,
+-- a margin buffer and small capital exposure. A huge paper profit is not safe.
+local op={units=5,buy=1000,cost=5000,sell=1600,net=2600,support=10,historyBased=true,
+    priceEvidence={count=6,span=21600,spread=.08},observedAt=time(),fundShare=.1}
+local item={levels={[1000]=5,[1650]=10}}
+local demand={daily=200,sold=200,hours=24,sure=150,avg=1650,age=3600}
+local high=D:SafetyScore(op,item,demand,time())
+assert(high>=80 and high<=100)
+local function copy(t) local r={} for k,v in pairs(t) do r[k]=v end return r end
+local expensive=copy(op); expensive.sell=5000; expensive.net=100000
+local wrongPrice=copy(demand); wrongPrice.avg=1000
+assert(D:SafetyScore(expensive,item,wrongPrice,time())<=15)
+local scarce=copy(demand); scarce.daily=.5; scarce.sold=1
+assert(D:SafetyScore(op,item,scarce,time())<=39)
+local stale=copy(op); stale.observedAt=time()-9*3600
+assert(D:SafetyScore(stale,item,demand,time())<=39)
+local oldSales=copy(demand); oldSales.age=13*3600
+assert(D:SafetyScore(op,item,oldSales,time())<=49)
+local unconfirmed=copy(demand); unconfirmed.sure=0; unconfirmed.nc=true
+assert(D:SafetyScore(op,item,unconfirmed,time())<=79)
+local missingAvg=copy(demand); missingAvg.avg=nil
+assert(D:SafetyScore(op,item,missingAvg,time())<=49)
+local bigSpend=copy(op); bigSpend.fundShare=.9
+assert(D:SafetyScore(bigSpend,item,demand,time())<=59)
+assert(D:SafetyScore(op,item,{daily=0},time())==0)
+local sorted={{id=1,net=500000,flipScore=15},{id=2,net=1,flipScore=high},{id=3,net=999999}}
+M.Sort(sorted,"flipScore",false)
+assert(sorted[1].id==2 and sorted[2].id==1 and sorted[3].id==3)
+assert(D.ScorePresentation({flipScore=high})==tostring(high))
+local label,classification,tone=D.ScorePresentation({flipScore=15})
+assert(label=="15" and classification=="High risk" and tone=="risk")
+assert(D.ScorePresentation({})=="-")
 print("External demand, price risk, market/time isolation, missing vs zero, scores and filter passed")

@@ -76,9 +76,9 @@ assert(loadfile("ForeverFlip/Market.lua"))("ForeverFlip",FF)
 local M=FF.Market
 assert(loadfile("ForeverFlip/Demand.lua"))("ForeverFlip",FF)
 FF.DemandImport={schema=1,key="EU / Normal / Horde",at=time()-3600,items={
-    [1]={sold=80,hours=24},[2]={sold=12,hours=24,avg=100}
+    [1]={sold=80,hours=24,avg=200,sure=70},[2]={sold=12,hours=24,avg=100}
 }}
-FF.settings={maxSpend=100000,minProfit=0,minROI=5,category="All items",sortKey="net"}
+FF.settings={maxSpend=100000,minProfit=0,minROI=5,category="All items",sortKey="flipScore",sortAscending=false}
 FF.character={ruleset="Normal"}
 FF.market=M.NewMarket()
 FF.marketKey="EU / Normal / Horde"
@@ -113,11 +113,11 @@ assert(U.rows[1].reviewButton and U.rows[1].reviewButton:GetText()=="Buy")
 assert(not U.headerDividers and not U.rows[1].dividers)
 assert(not U.roi and #U.columns==6)
 assert(U.minSold and U.demandStatus:GetText():find("auctionhouse.tk.gg"))
-assert(U.rows[1].cells[6]:GetText()=="~80")
-assert(U.rows[1].activityHour:GetText()=="Likely fast")
-assert(U.bestPicks and U.bestPicks:GetText()=="Best picks")
-U.bestPicks:Run("OnClick")
-assert(FF.settings.sortKey=="flipScore" and U.results[1].id==1 and U.bestPicks.ffSelected)
+assert(U.columns[6].key=="flipScore" and U.columns[6].label=="Score")
+assert(U.results[1].id==1 and U.results[1].flipScore>=80)
+assert(U.rows[1].cells[6]:GetText()==U.results[1].flipScore.."/100")
+assert(U.rows[1].scoreLabel:GetText()=="Strong")
+assert(not U.bestPicks and FF.settings.sortKey=="flipScore")
 assert(U.reviewBuyQty:GetText()=="-")
 assert(U.countMetric:GetText()=="2")
 assert(U.rows[1].itemName:GetText()~="" and U.rows[1].icon.texture)
@@ -125,15 +125,15 @@ assert(M.CategoryCount(FF.settings.categories)==2)
 assert(U.categoryButtons.Consumables.ffCheck:IsShown() and U.categoryButtons["Trade Goods"].ffCheck:IsShown())
 U.categoryButtons["Trade Goods"]:Run("OnClick")
 assert(#U.results==1 and U.results[1].id==2)
-assert(U.rows[1].activityHour:GetText()=="High sell price")
+assert(U.rows[1].scoreLabel:GetText()=="High risk")
 U.rows[1]:Run("OnEnter")
 assert(U.tradeTooltip:IsShown() and U.tradeTooltip.quantity:GetText()=="10 units")
 assert(U.tradeTooltip.cost:GetText()=="10s")
 assert(U.tradeTooltip.outlook:GetText()=="High sell price")
 assert(U.tradeTooltip.activity:GetText()=="~12")
 assert(U.tradeTooltip.avg:GetText()=="1s")
-assert(U.tradeTooltip.activityHint:GetText():find("hard to sell"))
-assert(not U.tradeTooltip.score)
+assert(U.tradeTooltip.activityHint:GetText():find("cover purchase cost"))
+assert(U.tradeTooltip.score:GetText():find("High risk"))
 U.rows[1]:Run("OnLeave")
 assert(not U.tradeTooltip:IsShown())
 U.rows[1].reviewButton:Run("OnClick")

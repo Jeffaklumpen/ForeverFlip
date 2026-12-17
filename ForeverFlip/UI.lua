@@ -19,6 +19,7 @@ local C = {
     text = {0.98, 0.96, 0.88, 1},
     green = {0.51, 0.96, 0.42, 1},
     warning = {1, 0.71, 0.40, 1},
+    risk = {1, 0.43, 0.35, 1},
     ink = {0.10, 0.075, 0.025, 1},
     disabled = {0.12, 0.15, 0.13, 1},
 }
@@ -274,7 +275,7 @@ end
 function UI:BuildTradeTooltip()
     if self.tradeTooltip then return self.tradeTooltip end
     local f=CreateFrame("Frame",nil,UIParent,"BackdropTemplate")
-    f:SetSize(390,476)
+    f:SetSize(390,512)
     f:SetFrameStrata("TOOLTIP")
     f:SetClampedToScreen(true)
     surface(f,C.root,C.gold)
@@ -293,15 +294,16 @@ function UI:BuildTradeTooltip()
     f.cost=tooltipValue(f,"Total cost", -202)
     text(f,"SELL",16,-231,150,13,C.goldBright)
     f.sell=tooltipValue(f,"Suggested each", -250)
-    text(f,"SELLING OUTLOOK",16,-278,245,13,C.goldBright)
-    f.outlook=tooltipValue(f,"Likely selling speed", -298)
-    f.activity=tooltipValue(f,"Estimated sold / day", -320)
-    f.avg=tooltipValue(f,"Recent avg. sale price", -342)
-    f.activityHint=text(f,"",16,-369,358,13,C.muted)
-    f.activityHint:SetWordWrap(true); f.activityHint:SetHeight(32)
-    f.source=text(f,"",16,-407,358,11,C.muted)
-    f.source:SetWordWrap(true); f.source:SetHeight(31)
-    text(f,"Click item to check current prices.",16,-453,358,12,C.goldBright)
+    text(f,"RISK & DEMAND",16,-278,245,13,C.goldBright)
+    f.score=tooltipValue(f,"Score", -298)
+    f.outlook=tooltipValue(f,"Likely selling speed", -320)
+    f.activity=tooltipValue(f,"Estimated sold / day", -342)
+    f.avg=tooltipValue(f,"Recent avg. sale price", -364)
+    f.activityHint=text(f,"",16,-391,358,13,C.muted)
+    f.activityHint:SetWordWrap(true); f.activityHint:SetHeight(43)
+    f.source=text(f,"",16,-440,358,11,C.muted)
+    f.source:SetWordWrap(true); f.source:SetHeight(34)
+    text(f,"Click item to check current prices.",16,-489,358,12,C.goldBright)
     f:Hide()
     self.tradeTooltip=f
     return f
@@ -322,12 +324,15 @@ function UI:ShowTradeTooltip(row)
     f.sell:SetText(money(r.sell))
     local d=r.demand
     local outlook,tone,hint=FF.Demand.Presentation(r)
+    local score,label,scoreTone=FF.Demand.ScorePresentation(r)
+    f.score:SetText(score=="-" and "Unknown" or score.."/100  "..label)
+    f.score:SetTextColor(unpack(C[scoreTone] or C.muted))
     f.outlook:SetText(outlook)
     f.outlook:SetTextColor(unpack(C[tone] or C.muted))
     f.activity:SetText(d and FF.Demand.Rate(d.daily) or "-")
     f.avg:SetText(d and d.avg and money(d.avg) or "-")
-    f.activityHint:SetText(hint)
-    f.source:SetText(d and ("Market estimates, not guaranteed sales. auctionhouse.tk.gg | "..math.floor(d.age/3600).."h old.")
+    f.activityHint:SetText(r.scoreReason or hint)
+    f.source:SetText(d and ("Score is a risk estimate, not a guarantee. auctionhouse.tk.gg | "..math.floor(d.age/3600).."h old.")
         or "Sales are estimated separately from live AH prices.")
     f:ClearAllPoints()
     f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5)
@@ -460,13 +465,8 @@ function UI:Build()
     self.minSold=edit(discover,"Min sold / day",649,-276,168,s.minSold or 0,
         {"Estimated market units sold per day (not your sales).","Enter 0 to show all items, or e.g. 10 to only show items with at least 10 estimated sales per day."})
     button(discover,"Apply filters",842,-274,179,42,function() UI:Apply() end,true)
-    self.demandStatus=text(discover,"",260,-323,405,12,C.muted)
-    self.bestPicks=button(discover,"Best picks",671,-317,133,22,function()
-        FF.settings.sortKey="flipScore"; FF.settings.sortAscending=false
-        UI:Refresh(true)
-    end)
-    tooltip(self.bestPicks,"Best picks",{"Ranks flips using estimated gold profit and sales demand. Items without demand data are ranked by estimated profit."})
-    self.scanScope=text(discover,"",812,-323,203,12,C.muted,"RIGHT")
+    self.demandStatus=text(discover,"",260,-323,490,12,C.muted)
+    self.scanScope=text(discover,"",760,-323,255,12,C.muted,"RIGHT")
 
     local settingsPanel=panel(f,719,-88,330,141,C.surface,C.gold,"Ornate")
     self.settingsPanel=settingsPanel
@@ -494,7 +494,7 @@ function UI:Build()
         {label="Total cost", x=271, w=100, key="cost"},
         {label="Sell each", x=372, w=100, key="sell"},
         {label="Est. profit", x=473, w=108, key="net"},
-        {label="Sold/day", x=582, w=94, key="soldPerDay"},
+        {label="Score", x=582, w=94, key="flipScore"},
     }
     self.columns=columns
     local header=panel(tablePane,1,-1,759,44,C.surface,nil,"Card")
@@ -507,6 +507,11 @@ function UI:Build()
         h:SetScript("OnClick",function() UI:SortBy(current.key) end)
         h:SetScript("OnEnter",function(self) self.label:SetTextColor(unpack(C.goldBright)) end)
         h:SetScript("OnLeave",function() UI:UpdateSortHeaders() end)
+        if current.key=="flipScore" then tooltip(h,"Safety score (0-100)",{
+            "Higher scores favor realistic prices, strong sales demand and good evidence.",
+            "80+ Strong | 65-79 Promising | 40-64 Caution | 0-39 High risk.",
+            "Unknown means there is not enough recent sales data. The score is not a guarantee."
+        }) end
         current.button=h
     end
     self.rows={}
@@ -530,10 +535,10 @@ function UI:Build()
         row.cells={}
         for j=2,#columns do
             local col=columns[j]
-            row.cells[j]=text(row,"",col.x-2,-10,col.w-5,15,C.text)
+            row.cells[j]=text(row,"",col.x-2,-10,col.w-5,j==#columns and 18 or 15,C.text,"LEFT",j==#columns)
         end
         row.costEach=text(row,"",269,-30,98,12,C.muted)
-        row.activityHour=text(row,"",580,-30,92,12,C.muted)
+        row.scoreLabel=text(row,"",580,-30,92,12,C.muted)
         row.cells[5]:SetTextColor(unpack(C.green))
         local function open(direct)
             local r=row.result
@@ -557,7 +562,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.2-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.3-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -627,10 +632,6 @@ end
 function UI:UpdateSortHeaders()
     if not self.columns then return end
     local s = FF.settings
-    if self.bestPicks then
-        self.bestPicks.ffSelected=s.sortKey=="flipScore"
-        refreshButton(self.bestPicks)
-    end
     for _, col in ipairs(self.columns) do
         local selected = s.sortKey == col.key
         col.button.label:SetText(col.label .. (selected and (s.sortAscending and "  ^" or "  v") or ""))
@@ -714,11 +715,11 @@ function UI:Render()
             row.costEach:SetText(money(r.buy) .. " each")
             row.cells[4]:SetText(money(r.sell))
             row.cells[5]:SetText("+" .. money(r.net))
-            local outlook,tone=FF.Demand.Presentation(r)
-            row.cells[6]:SetText(r.demand and FF.Demand.Rate(r.soldPerDay) or "-")
-            row.cells[6]:SetTextColor(unpack(r.demand and C.text or C.muted))
-            row.activityHour:SetText(outlook)
-            row.activityHour:SetTextColor(unpack(C[tone] or C.muted))
+            local score,label,tone=FF.Demand.ScorePresentation(r)
+            row.cells[6]:SetText(score~="-" and score.."/100" or "-")
+            row.cells[6]:SetTextColor(unpack(C[tone] or C.muted))
+            row.scoreLabel:SetText(label)
+            row.scoreLabel:SetTextColor(unpack(C[tone] or C.muted))
             local selected=self.reviewOp and self.reviewOp.id==r.id
             skinVisible(row,not not selected)
             row.reviewButton.ffSelected=not not selected

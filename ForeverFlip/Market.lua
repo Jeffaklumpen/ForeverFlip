@@ -316,6 +316,20 @@ function M.Reference(history, now)
     return M.Median(values), #values
 end
 
+-- Local asks are supporting evidence, not completed sales. Require a
+-- sufficiently separated observation window before treating stable prices
+-- as strong evidence; compare at most the last three days.
+function M.PriceEvidence(history,now)
+    local n,first,last,low,high=0,nil,nil,nil,nil
+    for _,r in ipairs(history or {}) do
+        if type(r.low)=="number" and r.low>0 and r.at<now and r.at>=now-3*86400 then
+            n=n+1; first=math.min(first or r.at,r.at); last=math.max(last or r.at,r.at)
+            low=math.min(low or r.low,r.low); high=math.max(high or r.low,r.low)
+        end
+    end
+    return {count=n,span=first and (last-first) or 0,spread=low and high/low-1 or nil}
+end
+
 function M.Activity(history, now)
     local n, secs, samples = 0, 0, 0
     -- Use observed, recent intervals only; never count idle/offline time.
@@ -369,6 +383,9 @@ function M.Find(market, settings, money)
                     nextPrice = nextPrice, sell = target, cost = cost, net = net,
                     roi = roi, ref = ref, samples = samples, historyBased = not not historyBased,
                     support = support,
+                    observedAt=item.observedAt or latest.at,
+                    priceEvidence=M.PriceEvidence(history,latest.at),
+                    fundShare=type(money)=="number" and money>0 and cost/money or nil,
                     supply = M.Total(item), hourly = hourly, daily = daily,
                     intervals = intervals, seconds = seconds,
                 }

@@ -29,8 +29,14 @@ local function initialize()
     db.settings.maxUnits, db.settings.feePct, db.settings.minROI = nil, nil, nil
     db.settings.categories = M.NormalizeCategories(db.settings.categories, db.settings.category)
     db.settings.category = nil
-    if db.settings.sortKey=="roi" or not M.SORT_KEYS[db.settings.sortKey] then db.settings.sortKey = "net" end
-    if type(db.settings.sortAscending) ~= "boolean" then db.settings.sortAscending = false end
+    -- Users explicitly requested safest flips first. Apply the new default
+    -- once; subsequent manual column choices remain available.
+    if db.settings.riskRankingVersion~=1 then
+        db.settings.sortKey="flipScore"; db.settings.sortAscending=false
+        db.settings.riskRankingVersion=1
+    end
+    if db.settings.sortKey=="roi" or not M.SORT_KEYS[db.settings.sortKey] then db.settings.sortKey="flipScore"; db.settings.sortAscending=false end
+    if type(db.settings.sortAscending) ~= "boolean" then db.settings.sortAscending=false end
     if type(ForeverFlipCharacterDB) ~= "table" then ForeverFlipCharacterDB = {} end
     local character = ForeverFlipCharacterDB
     if type(character.markets) ~= "table" then character.markets = {} end
