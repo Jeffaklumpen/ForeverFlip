@@ -142,7 +142,10 @@ function D:Enrich(op,item,key,now)
     local d,why=self:Lookup(op.id,op.category,key,now)
     op.demand,op.demandState=d,why
     op.flipScore,op.scoreReason=nil,nil
-    if not d then return end
+    if not d then
+        if op.overLimit then op.scoreReason=op.smartReason end
+        return
+    end
     op.soldPerDay=d.daily
     if d.daily==0 then d.label="No sales"; op.flipScore=0; op.scoreReason="No recent sales detected."; return end
     local competing=0
@@ -154,12 +157,21 @@ function D:Enrich(op,item,key,now)
     d.priceRisk=d.avg and op.sell>d.avg*1.25 or false
     d.label=d.priceRisk and "Price risk" or (d.marketHours<=6 and "Fast" or (d.marketHours<=24 and "Medium" or "Slow"))
     op.flipScore,op.scoreReason=self:SafetyScore(op,item,d,now)
+    if op.overLimit then
+        -- Never let an oversized speculative purchase rank with the
+        -- recommended positions, even if its paper profit is large.
+        op.flipScore=math.min(op.flipScore,39)
+        op.scoreReason=op.smartReason or "Quantity exceeds the recommended amount."
+    end
     if d.priceRisk then d.marketHours=nil end
 end
 -- Stable, easily read labels. Unknown is never mistaken for a score of zero.
 function D.ScorePresentation(op)
     local v=op.flipScore
-    if v==nil then return "-","Unknown","muted" end
+    if v==nil then
+        if op.overLimit then return "-","High risk","risk" end
+        return "-","Unknown","muted"
+    end
     if v>=80 then return tostring(v),"Strong","green" end
     if v>=65 then return tostring(v),"Promising","gold" end
     if v>=40 then return tostring(v),"Caution","warning" end

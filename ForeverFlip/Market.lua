@@ -418,7 +418,7 @@ function M.Find(market, settings, money)
     if not market or not market.latest then return {} end
     local latest = market.latest
     local results = {}
-    local skipped=0
+    local caution=0
     local fee = M.AH_FEE_PCT
     local cap = math.min(settings.maxSpend or 100000, money or math.huge)
     local exposure=FF.Ledger and FF.Ledger:Exposure() or {}
@@ -453,9 +453,10 @@ function M.Find(market, settings, money)
             local held=exposure[id] or 0
             if smart then limit,reason,position=FF.Demand:QuantityLimit(demand,item.levels,qty,target,held) end
             local eligible=plausible and cost<=cap and net>0 and net>=(settings.minProfit or 1000)
-            if eligible and limit and qty>limit then
-                skipped=skipped+1
-            elseif eligible then
+            -- The demand-derived size is advice, not a second hidden
+            -- budget. Keep priced opportunities visible and flag them.
+            local overLimit=limit~=nil and qty>limit
+            if eligible then
                 local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
                 local result = {
                     id = id, name = M.DisplayName(item.name, id), icon = item.icon,
@@ -464,7 +465,7 @@ function M.Find(market, settings, money)
                     roi = roi, ref = ref, samples = samples, historyBased = not not historyBased,
                     support = support,
                     askTarget=askTarget, saleCeiling=saleCeiling, saleCapped=target<askTarget,
-                    smartLimit=limit,smartReason=reason,held=held,position=position,
+                    smartLimit=limit,smartReason=reason,overLimit=overLimit,held=held,position=position,
                     observedAt=item.observedAt or latest.at,
                     priceEvidence=M.PriceEvidence(history,latest.at),
                     fundShare=type(money)=="number" and money>0 and cost/money or nil,
@@ -477,6 +478,7 @@ function M.Find(market, settings, money)
                 local minSold = settings.minSold or 0
                 if minSold <= 0 or (result.soldPerDay and result.soldPerDay >= minSold) then
                     results[#results + 1] = result
+                    if overLimit then caution=caution+1 end
                 end
             end
         end
@@ -488,7 +490,7 @@ function M.Find(market, settings, money)
         end
         return a.net > b.net
     end)
-    return results,skipped
+    return results,caution
 end
 
 M.SORT_KEYS = { name=true, units=true, cost=true, sell=true, net=true, roi=true, daily=true, soldPerDay=true, flipScore=true }

@@ -123,7 +123,7 @@ function B:Start(op,direct)
     hookQueries(); hookPurchases()
     self.interested[op.id]=op
     local key=C_AuctionHouse.MakeItemKey(op.id)
-    self.active={op=op,key=key,phase="searchSend",at=GetTime(),direct=direct==true}
+    self.active={op=op,key=key,phase="searchSend",at=GetTime(),direct=direct==true and not op.overLimit}
     self.message="Checking live listings..."
     notify()
     if ready() then
@@ -192,7 +192,7 @@ local function summary(s,p)
     local cost=stack and stack.total or p.cost
     local net=(p.sell-math.ceil(p.sell*M.AH_FEE_PCT/100))*qty-cost
     if net<=0 then return nil end
-    return {op=s.op,qty=qty,cost=cost,cap=p.cap,sell=p.sell,net=net,stack=stack}
+    return {op=s.op,qty=qty,cost=cost,cap=p.cap,sell=p.sell,net=net,stack=stack,overLimit=p.overLimit}
 end
 -- Populate only the ordinary native quantity/selection UI. Do not invoke
 -- its secure buy button, the dialog's buy method, or any protected API.
@@ -224,13 +224,39 @@ local function setNativeSelection(s,p)
     B.nativeSummary=plan
     return true
 end
-function B:Action()
+-- An advisory-risk exception is accepted only from a review click.
+-- Rechecking may shrink a plan, but it may not increase its quantity,
+-- cost or risk (or lower its resale estimate) without a new review.
+local function coveredBy(approval,p)
+    if not p.overLimit then return true end
+    return approval and approval.overLimit and p.qty<=approval.qty and p.cost<=approval.cost
+        and p.sell>=approval.sell and p.smartLimit>=approval.smartLimit
+        and p.smartReason==approval.smartReason
+end
+local function riskMessage(p)
+    return (p.smartReason or "Large purchase.").." Review before buying."
+end
+local function clearPrepared(s)
+    local f=nativeFrame(s)
+    if s.kind=="commodity" and f and f.BuyDisplay and f.BuyDisplay.SetQuantitySelected then
+        pcall(f.BuyDisplay.SetQuantitySelected,f.BuyDisplay,0)
+    end
+end
+
+function B:Action(auto)
     local s=self.active
     if not s or s.phase~="review" or not house() then return false end
     -- Recompute immediately on click; shrinking a still-profitable tier
     -- does not require an additional review click.
     local p,err=build(s)
     if not p then self:End(err); return false end
+    if p.overLimit and (auto or not coveredBy(s.plan,p)) then
+        s.plan,s.direct,s.at=p,nil,GetTime()
+        self.message=riskMessage(p)
+        notify()
+        return false
+    end
+    s.riskApproval=p.overLimit and p or nil
     local h=house()
     if not h.SelectBrowseResult then self:End("Native buy panel unavailable. Search this item manually."); return false end
     if not ready() then self.message="Auction searches busy. Click again when ready."; notify(); return false end
@@ -280,11 +306,18 @@ function B:Tick()
                 if not p then self:End(err); return end
                 if s.phase=="search" then
                     s.plan,s.phase,s.at=p,"review",now
-                    if p.qty~=s.op.units then
+                    if p.overLimit then
+                        s.direct=nil
+                        self.message=riskMessage(p)
+                    elseif p.qty~=s.op.units then
                         self.message=string.format("Live quantity updated: %d to %d units.",s.op.units,p.qty)
                     else self.message="Live prices checked. Continue to the WoW buy panel." end
                     notify()
                 else
+                    if not coveredBy(s.riskApproval,p) then
+                        clearPrepared(s)
+                        self:End("Purchase risk changed. Recheck in ForeverFlip before buying."); return
+                    end
                     local ok,msg=setNativeSelection(s,p)
                     if not ok then
                         self.message=msg
@@ -304,7 +337,7 @@ function B:Tick()
         end
     elseif s.phase=="review" then
         if now-s.at>30 then self:End("Review expired. Check live prices again.")
-        elseif s.direct and ready() then s.direct=nil; self:Action() end
+        elseif s.direct and ready() then s.direct=nil; self:Action(true) end
     elseif s.phase=="native" then
         local f=nativeFrame(s)
         if not f or not f:IsShown() or (s.kind=="commodity" and (not f.BuyDisplay or f.BuyDisplay:GetItemID()~=s.op.id))
@@ -327,6 +360,10 @@ function B:Tick()
                     pcall(f.BuyDisplay.SetQuantitySelected,f.BuyDisplay,0)
                 end
                 self:End(err.." Do not buy."); return
+            end
+            if not coveredBy(s.riskApproval,p) then
+                clearPrepared(s)
+                self:End("Purchase risk changed. Recheck in ForeverFlip before buying."); return
             end
             local ok,msg=setNativeSelection(s,p)
             if not ok then self:End(msg);return end
@@ -386,12 +423,13 @@ frame:SetScript("OnEvent",function(_,event,a,b)
         -- Fail closed on any price/quantity change; the native quote exposes
         -- totals/average, not individual allocations. It is not a price lock
         -- on resale. Never approve a different quantity or more expensive quote.
-        if not s.badQuote and p and plan and d.quantity==plan.qty and p.qty==plan.qty
+        if not s.badQuote and p and plan and coveredBy(s.riskApproval,p) and d.quantity==plan.qty and p.qty==plan.qty
             and type(a)=="number" and type(b)=="number" and a>0 and b>0
             and a<=math.min(plan.cap,p.cap) and b==plan.cost and b==p.cost and b<=GetMoney()
             and b<=FF.settings.maxSpend then
             s.quote={qty=plan.qty,total=b,at=GetTime()}
-            B.message="Quote matches the verified plan. Confirm only this exact total in WoW."
+            B.message=p.overLimit and "High quantity risk. Quote matches. Confirm only this exact total."
+                or "Quote matches the verified plan. Confirm only this exact total in WoW."
             notify()
         else abortQuote(s,"Price or quantity changed.") end
     elseif s.phase=="native" and event=="COMMODITY_PRICE_UNAVAILABLE" and dialog(s) then

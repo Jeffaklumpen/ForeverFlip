@@ -207,7 +207,9 @@ assert(U.ledgerOverviewEarned:GetText()=="+3g 40s")
 U.discoverTab:Run("OnClick")
 assert(U.discover:IsShown() and not U.ledgerPanel:IsShown())
 U.categoryButtons["Trade Goods"]:Run("OnClick")
-assert(#U.results==1 and U.results[1].id==1) -- already holding enough potions
+assert(#U.results==2 and U.results[1].id==1 and U.results[2].overLimit) -- already holding enough potions: review, not hidden
+assert(U.rows[2].reviewButton:GetText()=="Review" and U.scanScope:GetText()=="1 need quantity review")
+assert(U.rows[2].scoreLabel:GetText()=="High risk")
 FF.DemandImport.items[2]={sold=100,hours=24,avg=110,sure=90}
 U:Refresh(true)
 assert(#U.results==2)

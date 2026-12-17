@@ -51,7 +51,7 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
         held=exposure[op.id] or 0
     end
     local qty,cost=0,0
-    local selected,best={},nil
+    local selected,best,bestRisk={},nil,nil
     local stopped
     for i,unit in ipairs(prices) do
         if unit>op.buy then break end
@@ -83,22 +83,31 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
                 observation.held=held
                 observation.smartReason=why
             end
-            if limit and qty>limit then stopped=why.." Cheap price tier is too large."
-            elseif netEach<=unit then stopped="The remaining listings leave no profitable price gap."
+            local overLimit=limit~=nil and qty>limit
+            if netEach<=unit then stopped="The remaining listings leave no profitable price gap."
             elseif not op.historyBased and (sell>prices[1]*2 or support<math.max(2,math.ceil(qty*0.25))) then
                 stopped="The live comparison price is too weak."
             elseif net<(settings.minProfit or 1000) then
                 stopped="Live stock no longer meets your profit filters."
             else
-                if not best or net>best.net then
+                -- Prefer a complete profitable tier within the recommended
+                -- size. A larger tier is an explicit-risk review alternative
+                -- only, never silently preferred over the smaller safe plan.
+                local previous=overLimit and bestRisk or (not overLimit and best)
+                if not previous or net>previous.net then
                     local stacks={}
                     for j,stack in ipairs(selected) do stacks[j]=stack end
-                    best={qty=qty,cost=cost,cap=unit,sell=sell,net=net,roi=roi,proceeds=proceeds,stacks=stacks,smartLimit=limit,held=held,position=position}
+                    local candidate={qty=qty,cost=cost,cap=unit,sell=sell,net=net,roi=roi,proceeds=proceeds,stacks=stacks,
+                        smartLimit=limit,smartReason=why,overLimit=overLimit,held=held,position=position}
+                    if overLimit then bestRisk=candidate else best=candidate end
                 end
             end
         else stopped="No live comparison price remains." end
     end
-    if not best then return fail(stopped or "No safe live purchase meets your filters.") end
+    best=best or bestRisk
+    if not best then return fail(stopped or "No profitable live purchase meets your filters.") end
+    observation.smartLimit=best.smartLimit
+    observation.smartReason=best.smartReason
     table.sort(best.stacks,function(a,b)
         if a.unit~=b.unit then return a.unit<b.unit end
         return a.id<b.id

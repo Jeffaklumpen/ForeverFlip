@@ -299,7 +299,7 @@ function UI:BuildTradeTooltip()
     f.outlook=tooltipValue(f,"Likely selling speed", -320)
     f.activity=tooltipValue(f,"Estimated sold / day", -342)
     f.avg=tooltipValue(f,"Recent avg. sale price", -364)
-    f.stockLimit=tooltipValue(f,"Recommended buy cap",-386)
+    f.stockLimit=tooltipValue(f,"Recommended quantity",-386)
     f.activityHint=text(f,"",16,-414,358,13,C.muted)
     f.activityHint:SetWordWrap(true); f.activityHint:SetHeight(43)
     f.source=text(f,"",16,-463,358,11,C.muted)
@@ -321,6 +321,7 @@ function UI:ShowTradeTooltip(row)
     f.net:SetText("+"..money(r.net))
     f.quantity:SetText(tostring(r.units).." units")
     f.stockLimit:SetText(r.smartLimit and (r.smartLimit.." units"..((r.held or 0)>0 and (" | "..r.held.." held") or "")) or "-")
+    f.stockLimit:SetTextColor(unpack(r.overLimit and C.warning or C.text))
     f.buy:SetText(money(r.buy))
     f.cost:SetText(money(r.cost))
     f.sell:SetText(money(r.sell))
@@ -509,7 +510,7 @@ function UI:Build()
         h:SetScript("OnClick",function() UI:SortBy(current.key) end)
         h:SetScript("OnEnter",function(self) self.label:SetTextColor(unpack(C.goldBright)) end)
         h:SetScript("OnLeave",function() UI:UpdateSortHeaders() end)
-        if current.key=="units" then tooltip(h,"Recommended quantity",{"Limited by budget, recent sales, competition and your tracked stock.","The complete cheap price tier must still be profitable."}) end
+        if current.key=="units" then tooltip(h,"Recommended quantity",{"Your budget limits cost. Sales, competition and tracked stock determine the recommended quantity. Larger opportunities require review.","The complete cheap price tier must still be profitable."}) end
         if current.key=="flipScore" then tooltip(h,"Safety score (0-100)",{
             "Higher scores favor realistic prices, strong sales demand and good evidence.",
             "80+ Strong | 65-79 Promising | 40-64 Caution | 0-39 High risk.",
@@ -547,7 +548,7 @@ function UI:Build()
             local r=row.result
             if not r then return end
             UI:HideTradeTooltip()
-            if FF.Buy then UI:OpenReview(r,direct) else FF:Print("Purchase review unavailable.") end
+            if FF.Buy then UI:OpenReview(r,direct and not r.overLimit) else FF:Print("Purchase review unavailable.") end
         end
         row.reviewButton=button(row,"Buy",681,-9,68,34,function() open(true) end)
         row:SetScript("OnEnter",function(self) UI:ShowTradeTooltip(self) end)
@@ -565,7 +566,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.6-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.7-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -686,9 +687,9 @@ function UI:Refresh(reset)
         refreshButton(b)
     end
     local available = GetMoney()
-    self.results,self.smartSkipped = M.Find(FF.market, s, available)
-    if (self.smartSkipped or 0)>0 then
-        self.scanScope:SetText(self.smartSkipped.." skipped by buy limit")
+    self.results,self.smartCaution = M.Find(FF.market, s, available)
+    if (self.smartCaution or 0)>0 then
+        self.scanScope:SetText(self.smartCaution.." need quantity review")
     end
     local best = 0
     for _, r in ipairs(self.results) do if r.net > best then best = r.net end end
@@ -723,6 +724,8 @@ function UI:Render()
                 if ok and red and green and blue then row.itemName:SetTextColor(red, green, blue) end
             end
             row.cells[2]:SetText(tostring(r.units))
+            row.cells[2]:SetTextColor(unpack(r.overLimit and C.warning or C.text))
+            row.reviewButton:SetText(r.overLimit and "Review" or "Buy")
             row.cells[3]:SetText(money(r.cost))
             row.costEach:SetText(money(r.buy) .. " each")
             row.cells[4]:SetText(money(r.sell))
@@ -747,8 +750,6 @@ function UI:Render()
         local message=FF.marketIssue or (latest and "No flips meet the profit, budget and sales checks. Scan more items or update sales data."
             or "Select categories and scan the Auction House.")
         if count==0 then message="Select at least one category in the left panel."
-        elseif (self.smartSkipped or 0)>0 then
-            message=self.smartSkipped.." otherwise profitable flips skipped: too much stock or too little sales demand. Scan more items."
         elseif latest and latest.scope=="targeted" then
             message="No matches in the checked items. Repeat the targeted scan to check more candidates."
         elseif latest and latest.scope~="all" and not FF.settings.categories["Trade Goods"] then
@@ -875,11 +876,13 @@ function UI:RefreshReview()
         if p.sell>d.avg*1.25 then outlook,tone="High sell price","warning"
         elseif d.priceRisk then outlook,tone="Check sell price","gold" end
     end
+    local overLimit=p and p.overLimit or (not p and op.overLimit)
+    if overLimit then outlook,tone="High quantity risk","warning" end
     self.reviewMeta:SetText((op.category or "").." | "..outlook)
     self.reviewMeta:SetTextColor(unpack(C[tone] or C.muted))
     self.reviewIcon:SetTexture(icon);self.reviewIconFrame:Show();self.reviewIcon:Show()
     self.reviewStatus:SetText(b.message or "")
-    self.reviewStatus:SetTextColor(unpack(s and s.phase=="review" and C.green or (not s and b.observation and {1,.56,.42,1} or C.muted)))
+    self.reviewStatus:SetTextColor(unpack(overLimit and C.warning or (s and s.phase=="review" and C.green) or (not s and b.observation and {1,.56,.42,1} or C.muted)))
     local q=s and s.quote
     local observation=b.op and b.op.id==op.id and b.observation
     self.reviewQty:SetText(observation and (observation.available.." units") or (s and "Checking..." or "Unavailable"))
@@ -894,9 +897,11 @@ function UI:RefreshReview()
         self.reviewNote:SetText(stack and ("Next buy: "..stack.qty.." for "..money(stack.total)..". Profit assumes whole plan bought. Confirm in WoW.")
             or "Opens WoW's buy panel and fills the verified quantity. You confirm there.")
         if p.smartLimit then
-            self.reviewNote:SetText((stack and ("Next stack: "..stack.qty.." for "..money(stack.total)..". ") or "").."Recommended cap: "..p.smartLimit.." units. Confirm in WoW.")
+            local note=(stack and ("Next stack: "..stack.qty.." for "..money(stack.total)..". ") or "").."Recommended: "..p.smartLimit.." units."
+            if p.overLimit then note=note.." This plan may sell slowly." else note=note.." Confirm in WoW." end
+            self.reviewNote:SetText(note)
         end
-        self.reviewAction:SetText("Open AH - "..qty.." units")
+        self.reviewAction:SetText(p.overLimit and ("Open AH anyway - "..qty) or ("Open AH - "..qty.." units"))
         self.reviewAction:Enable()
     elseif s then
         self.reviewNote:SetText("Keep the Auction House open.")
@@ -905,7 +910,7 @@ function UI:RefreshReview()
     else
         if observation then
             if observation.smartLimit then
-                self.reviewNote:SetText("Recommended cap: "..observation.smartLimit.." units. Budget: "..money(observation.budget)..".")
+                self.reviewNote:SetText("Recommended: "..observation.smartLimit.." units. Budget: "..money(observation.budget)..".")
             else self.reviewNote:SetText("Live stock: "..money(observation.availableCost).." at scan price. Budget: "..money(observation.budget)..".") end
         else self.reviewNote:SetText("WoW requires its own purchase confirmation.") end
         self.reviewAction:SetText("Check live prices again")
@@ -961,13 +966,17 @@ function UI:RefreshNativeGuard()
         self.nativeQuantity:SetText(p.qty.." units · max "..money(p.cap).." each")
         self.nativeCost:SetText("Exact total: "..money(p.cost))
         self.nativeProfit:SetText("Estimated profit: +"..money(p.net))
+        self.nativeProfit:SetTextColor(unpack(p.overLimit and C.warning or C.green))
     else
         self.nativeName:SetText(b and b.message and b.message:find("^Bought") and "Purchase completed" or "No verified purchase")
         self.nativeQuantity:SetText("");self.nativeCost:SetText("");self.nativeProfit:SetText("")
     end
-    self.nativeStatus:SetText(b and b.message or "")
     local ok=b and b.active and not b.active.badQuote
-    self.nativeStatus:SetTextColor(unpack(ok and C.goldBright or (b and b.message and b.message:find("^Bought") and C.green or {1,.42,.32,1})))
+    local warning=ok and p and p.overLimit
+    local message=b and b.message or ""
+    if warning and not message:find("High quantity risk",1,true) then message="High quantity risk. "..message end
+    self.nativeStatus:SetText(message)
+    self.nativeStatus:SetTextColor(unpack(warning and C.warning or (ok and C.goldBright) or (b and b.message and b.message:find("^Bought") and C.green or {1,.42,.32,1})))
     if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) and not (AuctionFrame and AuctionFrame:IsShown()) then g:Hide() end
 end
 

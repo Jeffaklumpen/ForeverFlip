@@ -32,13 +32,14 @@ local m=M.NewMarket()
 M.Record(m,book,time(),"all")
 local s={minSold=0,minROI=10,minProfit=0,maxSpend=100000}
 local results=M.Find(m,s,100000)
-assert(#results==3)
+assert(#results==4)
 M.Sort(results,"soldPerDay",false)
 assert(results[1].id==1 and results[1].soldPerDay==90)
 assert(results[1].demand.marketHours==10/90*24 and results[1].demand.label=="Fast")
 assert(results[1].saleCapped and results[1].sell==180 and results[1].askTarget==199 and results[1].net==710)
-assert(results[2].id==3 and not results[2].flipScore)
-for _,r in ipairs(results) do assert(r.id~=5 and r.id~=2) end
+assert(results[2].id==2 and results[2].flipScore==0 and results[2].overLimit)
+assert(results[3].id==3 and not results[3].flipScore)
+for _,r in ipairs(results) do assert(r.id~=5) end
 local label,tone=D.Presentation(results[1])
 assert(label=="Likely fast" and tone=="green")
 label,tone=D.Presentation({demand={daily=0}})

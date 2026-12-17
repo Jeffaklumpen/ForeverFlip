@@ -201,3 +201,39 @@ assert(not B.active and B.observation.available==18 and B.message:find("max spen
 FF.settings.maxSpend=100000
 assert(protectedCalls==0)
 print("Expanded affordable stock, budget rejection, smaller complete tiers, live observation and protected API tests passed")
+-- Demand-based risk is advisory, never a hidden filter or a direct buy.
+FF.character={}
+FF.marketKey="EU / Normal / Horde"
+assert(loadfile("ForeverFlip/Demand.lua"))("ForeverFlip",FF)
+FF.DemandImport={schema=1,key=FF.marketKey,at=time(),items={[1]={sold=20,hours=24,avg=180,sure=15}}}
+nextPrice=200;liveQty=18;dialogVisible=false;mode="commodity"
+assert(B:Start(op,true));event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick();tick()
+assert(B.active.phase=="review" and B.active.plan.overLimit and not B.active.direct)
+-- The user has to review an increased quantity again, even if profitable.
+liveQty=19
+assert(not B:Action() and B.active.phase=="review" and B.active.plan.qty==19)
+assert(B:Action() and B.active.phase=="nativeSearch")
+-- Fresh native search cannot silently increase the approved risk.
+liveQty=20;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(not B.active and selectedQty==0 and B.message:find("risk changed"))
+-- A stable manually-reviewed risk may pass through to the native controls,
+-- but deteriorating demand during the quote requires cancellation.
+liveQty=18;review();assert(B.active.plan.overLimit);handoff()
+assert(selectedQty==18 and B.active.riskApproval and protectedCalls==0)
+dialogVisible=true;AuctionHouseFrame.BuyDialog.quantity=18
+event("COMMODITY_PRICE_UPDATED",100,1800)
+assert(B.active.quote)
+FF.DemandImport.items[1].sold=4;FF.DemandImport.items[1].sure=4
+event("COMMODITY_PRICE_UPDATED",100,1800)
+assert(B.active.badQuote and not B.active.quote and calls[#calls]=="cancel")
+dialogVisible=false;tick()
+assert(not B.active and #L:DB().lots==0)
+-- A initially recommended Buy that becomes risky during the second search
+-- cannot select the risky quantity without explicit review.
+FF.DemandImport.items[1].sold=20;FF.DemandImport.items[1].sure=15
+liveQty=4
+assert(B:Start(op,true));event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick();tick()
+assert(B.active.phase=="nativeSearch" and not B.active.riskApproval)
+liveQty=6;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(not B.active and selectedQty==0 and protectedCalls==0)
+print("Advisory risk review, manual consent, fresh risk changes and commodity quote rejection passed")
