@@ -237,7 +237,7 @@ end
 
 function L:Debug()
     refresh()
-    FF:Print("0.7.9-alpha | AH: " .. describe(getAuctionFrame()))
+    FF:Print("0.7.10-alpha | AH: " .. describe(getAuctionFrame()))
     FF:Print("AH button: " .. describe(self.auctionButton))
     FF:Print("Mastercraft anchor: " .. describe(self.anchorMastercraft))
     FF:Print("Minimap button: " .. describe(self.minimapButton))

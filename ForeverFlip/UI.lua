@@ -714,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.9-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.10-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -915,6 +915,7 @@ function UI:Show()
         if FF.Buy and FF.Buy.active then FF.Buy:Cancel() end
     end
     self:Build()
+    if FF.MailTracker then FF.MailTracker:Process() end
     self:Refresh(true)
     self.frame:SetFrameLevel(150)
     self.frame:Show()
@@ -1142,7 +1143,13 @@ function UI:SwitchTab(tab)
         self:CloseReview()
         self:HideTradeTooltip()
         self.discover:Hide()
-        if self.ledgerPanel then self.ledgerPanel:Show(); if FF.Ledger then FF.Ledger:SyncOwned(false) end; self:RefreshLedger() end
+        if self.ledgerPanel then
+            self.ledgerPanel:Show()
+            if FF.Ledger and ((AuctionHouseFrame and AuctionHouseFrame:IsShown()) or
+                (AuctionFrame and AuctionFrame:IsShown())) then FF.Ledger:SyncOwned(false) end
+            if FF.MailTracker then FF.MailTracker:Process() end
+            self:RefreshLedger()
+        end
     else
         if self.ledgerPanel then self.ledgerPanel:Hide() end
         if self.ledgerDetail then self.ledgerDetail:Hide() end
@@ -1195,7 +1202,7 @@ function UI:BuildLedger(parent)
     self.ledgerPageLabel=text(pane,"",1080,-589,100,14,C.muted,"CENTER")
     button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
     button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
-    text(pane,"Open mailbox to record sales. Scan the AH to update market prices.",18,-589,910,14,C.muted)
+    text(pane,"Open mailbox to capture sale mail. Refresh listings to resolve uncertain matches.",18,-589,910,14,C.muted)
     self:BuildLedgerDetail(parent)
     pane:Hide()
 end
@@ -1218,6 +1225,10 @@ function UI:RefreshLedger()
     end
     if d and d.lastMailImport and time()-d.lastMailImport.at<3600 then
         note=note..(note~="" and " | " or "")..d.lastMailImport.count.." sale(s) recorded from mail"
+    end
+    local pendingMail=FF.MailTracker and FF.MailTracker:PendingCount() or 0
+    if pendingMail>0 then
+        note=note..(note~="" and " | " or "")..pendingMail.." saved sale mail(s) to check"
     end
     self.ledgerPending:SetText(note)
     local list={}
@@ -1388,7 +1399,7 @@ function UI:BuildLedgerDetail(parent)
             UI.ledgerFees:SetText("0s")
             UI.ledgerDetailMessage:SetText("Filled from matching mail. Verify this is the correct sale, then click Record sale.")
         else
-            UI.ledgerDetailMessage:SetText(#candidates>1 and "Multiple matching sales. Enter the correct amount manually." or "No unique paid sale invoice found. Open your mailbox or enter proceeds manually.")
+            UI.ledgerDetailMessage:SetText(#candidates>1 and "Multiple matching sales. Enter the correct amount manually." or "No unique saved or inbox invoice found. Open your mailbox or enter proceeds manually.")
         end
     end)
     self.ledgerPrevLot=button(body,"Next purchase",15,-445,215,34,function()
@@ -1443,7 +1454,7 @@ function UI:BuildLedgerDetail(parent)
             UI.groupSaleIncome:SetText(money(candidates[1].net))
             UI.groupSaleMessage:SetText("Found one matching sale mail. Check the amount before saving.")
         else
-            UI.groupSaleMessage:SetText(#candidates>1 and "Several matching mails. Enter the amount for the sale you want to record." or "Open your mailbox, or enter the received gold manually.")
+            UI.groupSaleMessage:SetText(#candidates>1 and "Several matching mails. Enter the amount for the sale you want to record." or "No matching saved or inbox sale mail. Enter the received gold manually.")
         end
     end)
     self.groupSaleSave=button(sale,"Save sale",15,-250,215,42,function()

@@ -264,7 +264,17 @@ function L:ReconcileAuction(p,id,net,fee,qty)
     p.sales[#p.sales].auctionID=id
     a.originalQty=a.originalQty or a.qty
     a.qty=a.qty-qty
-    if a.qty==0 then a.status="Reconciled" end
+    if a.qty==0 then
+        a.status="Reconciled"
+        -- Paid sale mail may be the first sale evidence after an offline
+        -- transaction. Remove the obsolete listing from the local snapshot.
+        local d=self:DB()
+        if d and d.owned then
+            for i=#d.owned.rows,1,-1 do
+                if d.owned.rows[i].id==id then table.remove(d.owned.rows,i) end
+            end
+        end
+    end
     return true
 end
 function L:OwnedRows()
@@ -538,5 +548,10 @@ f:SetScript("OnEvent",function(_,event,a,b,c)
         changed=L:SyncOwned(true)
         -- Missing from the owned list is NOT proof of sale or cancellation.
     end
-    if changed or event=="OWNED_AUCTIONS_UPDATED" then refresh() end
+    if changed or event=="OWNED_AUCTIONS_UPDATED" then
+        -- An invoice may already have been collected and cached before the
+        -- auction update arrived. Retry with newly available evidence.
+        if FF.MailTracker then FF.MailTracker:Process() end
+        refresh()
+    end
 end)

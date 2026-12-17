@@ -4,7 +4,7 @@ local frames={}
 function CreateFrame()
     local f={}
     function f:RegisterEvent() end
-    function f:SetScript(_,fn) self.event=fn end
+    function f:SetScript(which,fn) self[which]=fn; if which=="OnEvent" then self.event=fn end end
     frames[#frames+1]=f
     return f
 end
@@ -18,7 +18,7 @@ function GetInboxInvoiceInfo(i)
 end
 function GetInboxHeaderInfo(i)
     local r=inbox[i]
-    return nil,nil,"Auction House",nil,r.cash or (r.gross-(r.cut or 895)+(r.deposit or 100)),0,30+(r.arrived-now)/86400
+    return nil,nil,"Auction House",nil,r.cash or (r.gross-(r.cut or 895)+(r.deposit or 100)),0,r.daysLeft or (30+(r.arrived-now)/86400)
 end
 local FF={character={}}
 assert(loadfile("ForeverFlip/Market.lua"))("ForeverFlip",FF)
@@ -69,15 +69,112 @@ inbox={{gross=17900,arrived=now-7200},{gross=17900,arrived=now,kind="seller_temp
 assert(Mail:AutoRecordSales()==0 and e.soldQty==0)
 local f,id6=list(1,20000)
 inbox={{gross=20000,arrived=now}}
-assert(Mail:AutoRecordSales()==0 and f.soldQty==0)
-L:AuctionStatus(id6,"Sold - record proceeds","notification")
+-- An exact paid invoice establishes an offline sale without an AH event.
 assert(Mail:AutoRecordSales()==1 and f.proceeds==19105)
+assert(not L:AuctionStatus(id6,"Sold - record proceeds","notification"))
+assert(Mail:AutoRecordSales()==0)
 -- A manually used invoice remains excluded on the next mailbox update.
 inbox={{gross=17900,arrived=now}}
 local r=L:SaleInvoices(e,1)[1]
-assert(r and L:ReconcileAuction(e,id5,r.net,0,1))
+assert(r and r.gross==17900 and r.arrived==now and L:ReconcileAuction(e,id5,r.net,0,1))
 Mail:MarkUsed(r)
-assert(Mail:IsUsed(r) and #L:SaleInvoices({name="Rabbit",qty=1,soldQty=0})==0)
+assert(Mail:IsUsed(r) and #L:SaleInvoices(e,1)==0)
 visible=false
-assert(#Mail:Available()==0)
+for _,row in ipairs(Mail:Available()) do assert(row.id~=r.id) end
 print("Paid mailbox imports, identical mail matching, ambiguity, timing, manual deduplication and exact net proceeds passed")
+
+-- Reproduce Open All after login. A saved invoice can be retried after the
+-- mail has been removed, without opening the addon or touching the mailbox.
+now=now+1000
+local offline,offlineID=list(1,27000)
+local offline2,offlineID2=list(1,28000)
+L:DB().owned={at=now,rows={{id=offlineID,itemID=123,qty=1,buyout=27000},{id=offlineID2,itemID=123,qty=1,buyout=28000}}}
+now=now+7200
+inbox={{gross=27000,arrived=now-3600},{gross=28000,arrived=now-1800}}
+-- MAIL_SHOW can precede MailFrame showing.
+frames[2].event(nil,"MAIL_SHOW")
+assert(offline.soldQty==1 and offline2.soldQty==1 and offline.proceeds==26105 and offline2.proceeds==27105)
+assert(#L:DB().owned.rows==0)
+inbox={}
+frames[2].event(nil,"MAIL_INBOX_UPDATE")
+frames[2].event(nil,"MAIL_CLOSED")
+assert(Mail:AutoRecordSales()==0)
+
+-- One of two identical listings sells while offline. Retain the invoice
+-- until a refreshed owned-list proves which other auction is still listed.
+now=now+1000
+local one,oneID=list(1,29000)
+local two,twoID=list(1,29000)
+now=now+7200
+visible=true
+inbox={{gross=29000,arrived=now-3600}}
+frames[2].event(nil,"MAIL_INBOX_UPDATE")
+assert(one.soldQty==0 and two.soldQty==0)
+local saved
+for _,row in ipairs(Mail:Available()) do if row.gross==29000 then saved=row end end
+assert(saved and saved.id)
+inbox={}
+visible=false
+frames[2].event(nil,"MAIL_CLOSED")
+assert(Mail:PendingCount()>=1 and not Mail:IsUsed(saved))
+-- Simulated reload: the journal is stored in the ledger, not the frame.
+assert(loadfile("ForeverFlip/Mail.lua"))("ForeverFlip",FF)
+Mail=FF.MailTracker
+assert(not Mail:IsUsed(saved))
+C_AuctionHouse={GetOwnedAuctions=function() return {{auctionID=twoID,quantity=1,buyoutAmount=29000,itemKey={itemID=123},status=0}} end}
+frames[1].event(nil,"OWNED_AUCTIONS_UPDATED")
+assert(one.soldQty==1 and two.soldQty==0 and one.proceeds==28105 and Mail:IsUsed(saved))
+assert(Mail:AutoRecordSales()==0)
+-- A later identical invoice with a distinct arrival is a new sale.
+now=now+1000
+inbox={{gross=29000,arrived=now}}
+visible=true
+assert(Mail:AutoRecordSales()==1 and two.soldQty==1 and two.proceeds==28105)
+assert(Mail:AutoRecordSales()==0)
+
+-- Do not infer a sale from disappearance, use pending invoices or match
+-- an invoice against a cancelled auction.
+now=now+2000
+local cancelled,cancelID=list(1,31000)
+assert(L:AuctionStatus(cancelID,"Cancelled"))
+local neverSold=list(1,32000)
+inbox={{gross=31000,arrived=now},{gross=32000,kind="seller_temp_invoice",arrived=now}}
+assert(Mail:AutoRecordSales()==0 and neverSold.soldQty==0 and cancelled.soldQty==0)
+-- A subsequent snapshot still showing an auction blocks auto attribution.
+now=now+1000
+local live,liveID=list(1,34000)
+now=now+600
+L:DB().owned={at=now,rows={{id=liveID,itemID=123,qty=1,buyout=34000}}}
+inbox={{gross=34000,arrived=now-300}}
+assert(Mail:AutoRecordSales()==0 and live.soldQty==0)
+-- Delayed mailbox data is captured by polling even if the client doesn't
+-- send a new MAIL_INBOX_UPDATE after MAIL_SHOW.
+now=now+1000
+local delayed=list(1,35000)
+local newFrame=frames[#frames]
+inbox={}
+newFrame.event(nil,"MAIL_SHOW")
+inbox={{gross=35000,arrived=now}}
+newFrame.OnUpdate(nil,.25)
+assert(delayed.soldQty==1)
+-- A cached daysLeft value must not create duplicates while polling.
+now=now+1000
+local static=list(1,37000)
+inbox={{gross=37000,arrived=now,daysLeft=30}}
+assert(Mail:AutoRecordSales()==1 and static.soldQty==1)
+local count=#Mail:Journal().rows
+for i=1,10 do
+    now=now+10
+    newFrame.OnUpdate(nil,.25)
+end
+assert(#Mail:Journal().rows==count and Mail:AutoRecordSales()==0)
+-- A previous-version consumed fingerprint prevents re-import on upgrade.
+now=now+1000
+local migrated=list(1,36000)
+inbox={{gross=36000,arrived=now}}
+local old=Mail:ReadInvoices()[1]
+local db=L:DB()
+db.mailJournal=nil
+db.mailUsed={{key=old.key,expires=old.expires}}
+assert(Mail:AutoRecordSales()==0 and migrated.soldQty==0)
+print("Offline sale recording, Open All, persistent invoice cache, owned refresh, delayed data, legacy deduplication and false-positive guards passed")
