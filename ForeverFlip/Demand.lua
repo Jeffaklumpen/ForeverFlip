@@ -57,11 +57,29 @@ function D:Enrich(op,item,key,now)
     op.flipScore=d.priceRisk and math.min(25,score) or score
     if d.priceRisk then d.marketHours=nil end
 end
+-- Presentation is deliberately independent of the ranking score. The
+-- player should be able to understand a row without knowing the formula.
+function D.Presentation(op)
+    local d=op.demand
+    if not d then
+        local state=op.demandState
+        if state=="Stale data" then return "Update data","muted","Sales data is out of date. Run Update Demand.cmd."
+        elseif state=="Other market" then return "No sales data","muted","Update sales data for this market."
+        elseif state=="Gear variants" then return "Not rated","muted","Different versions of this item make sales estimates unreliable."
+        elseif state=="Limited data" then return "Too little data","muted","Not enough recent sales information to estimate speed."
+        else return "No sales data","muted","No reliable sales estimate is available for this item." end
+    end
+    if d.daily==0 then return "No sales seen","warning","No sales were detected in the recent market data."
+    elseif d.priceRisk then return "High sell price","warning","Your suggested price is much higher than recent sales. It may be hard to sell."
+    elseif d.label=="Fast" then return "Likely fast","green","Market demand looks strong for the planned quantity."
+    elseif d.label=="Medium" then return "Likely steady","gold","Market demand looks reasonable for the planned quantity."
+    else return "Likely slow","warning","The planned quantity is large compared with recent market demand." end
+end
 function D.Rate(n)
     if n==0 then return "0" end
     if n>=10000 then return string.format("~%.0fk",n/1000) end
     if n>=1000 then return string.format("~%.1fk",n/1000) end
-    if n<1 then return string.format("~%.1f",n) end
+    if n<1 then return "<1" end
     return string.format("~%.0f",n)
 end
 function D.Time(h)
