@@ -7,6 +7,54 @@ M.MAX_HISTORY = 64
 M.MAX_AGE = 7 * 86400
 M.MIN_INTERVAL = 5 * 60
 M.MAX_INTERVAL = 2 * 3600
+M.AH_FEE_PCT = 5 -- Standard faction AH (Horde/Alliance), not neutral Blackwater.
+
+function M.HasName(name, id)
+    return type(name) == "string" and name:match("%S") ~= nil
+        and name ~= ("Item " .. id) and name ~= ("Item #" .. id)
+end
+
+function M.DisplayName(name, id)
+    return M.HasName(name, id) and name or ("Item #" .. id)
+end
+
+-- Accept 2g, 50s, 1g 25s, 1g25s, 0.5g and copper. Bare numbers
+-- use the supplied default unit (s for minimum profit, g for budget).
+function M.ParseMoney(input, defaultUnit)
+    if type(input) ~= "string" then return nil end
+    local cleaned = input:lower():gsub(",", "."):gsub("%s+", "")
+    local units = { g = 10000, s = 100, c = 1 }
+    local total = 0
+    if cleaned:match("^%d*%.?%d+$") then
+        local n = tonumber(cleaned)
+        if not n or not units[defaultUnit] then return nil end
+        total = n * units[defaultUnit]
+    else
+        local pos, seen = 1, {}
+        while pos <= #cleaned do
+            local first, last, value, unit = cleaned:find("(%d*%.?%d+)([gsc])", pos)
+            if first ~= pos or seen[unit] then return nil end
+            local n = tonumber(value)
+            if not n then return nil end
+            total = total + n * units[unit]
+            seen[unit], pos = true, last + 1
+        end
+        if pos == 1 then return nil end
+    end
+    if total < 0 or total > 10000000000 or total ~= total then return nil end
+    return math.floor(total + 0.5)
+end
+
+function M.MoneyInput(copper)
+    copper = math.max(0, math.floor(copper or 0))
+    local parts = {}
+    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    if g > 0 then parts[#parts + 1] = g .. "g" end
+    if s > 0 then parts[#parts + 1] = s .. "s" end
+    if c > 0 then parts[#parts + 1] = c .. "c" end
+    if #parts == 0 then return "0s" end
+    return table.concat(parts, " ")
+end
 
 M.RULESETS = { "Normal", "PvP", "RP" }
 local regions = { [1]="US", [2]="KR", [3]="EU", [4]="TW", [5]="CN",
@@ -34,15 +82,18 @@ function M.MarketIdentity(region, ruleset, faction)
     return key, regionLabel .. " / " .. ruleset .. " / " .. faction, hasRegion
 end
 
-function M.Add(book, id, name, count, buyout)
+function M.Add(book, id, name, count, buyout, icon)
     if type(id) ~= "number" or type(count) ~= "number" or count < 1
         or type(buyout) ~= "number" or buyout <= 0 then return end
     local price = math.ceil(buyout / count)
     local item = book[id]
     if not item then
-        item = { name = name or ("Item " .. id), levels = {} }
+        item = { name = M.DisplayName(name, id), icon = icon, levels = {} }
         book[id] = item
+    elseif not M.HasName(item.name, id) and M.HasName(name, id) then
+        item.name = name
     end
+    if not item.icon and icon then item.icon = icon end
     item.levels[price] = (item.levels[price] or 0) + count
 end
 
@@ -149,11 +200,13 @@ end
 -- Buy the entire cheapest tier; never pretend a single stack removes a bigger wall.
 -- Reference price is capped at the next visible price less 1 copper, and by
 -- historical median of previous cheapest prices when 3+ samples exist.
+-- Before then, reject unusually large gaps (> 2x estimated sale price relative
+-- to buy price) and thin comparison tiers instead of presenting outliers as bargains.
 function M.Find(market, settings, money)
     if not market or not market.latest then return {} end
     local latest = market.latest
     local results = {}
-    local fee = math.max(0, math.min(100, settings.feePct or 5))
+    local fee = M.AH_FEE_PCT
     local cap = math.min(settings.maxSpend or 100000, money or math.huge)
     for id, item in pairs(latest.book) do
         local prices = M.Prices(item)
@@ -164,19 +217,24 @@ function M.Find(market, settings, money)
             local history = market.history[id]
             local ref, samples = M.Reference(history, latest.at)
             local target = nextPrice - 1
-            if ref and samples >= 3 then target = math.min(target, ref) end
+            local historyBased = ref and samples >= 3
+            if historyBased then target = math.min(target, ref) end
+            local support = item.levels[nextPrice] or 0
+            local plausible = historyBased or
+                (target <= low * 2 and support >= math.max(2, math.ceil(qty * 0.25)))
             -- Round the fee upwards per item, conservatively.
             local netUnit = target - math.ceil(target * fee / 100) - low
             local net = netUnit * qty
             local roi = 100 * net / cost
-            if qty <= (settings.maxUnits or 100) and cost <= cap
+            if plausible and cost <= cap
                 and net > 0 and net >= (settings.minProfit or 1000)
                 and roi >= (settings.minROI or 20) then
                 local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
                 results[#results + 1] = {
-                    id = id, name = item.name, units = qty, buy = low,
+                    id = id, name = M.DisplayName(item.name, id), icon = item.icon, units = qty, buy = low,
                     nextPrice = nextPrice, sell = target, cost = cost, net = net,
-                    roi = roi, ref = ref, samples = samples,
+                    roi = roi, ref = ref, samples = samples, historyBased = not not historyBased,
+                    support = support,
                     supply = M.Total(item), hourly = hourly, daily = daily,
                     intervals = intervals, seconds = seconds,
                 }

@@ -25,7 +25,25 @@ local function book(low, qty, nextPrice, nextQty)
     if nextPrice then M.Add(b, 1, "Test Ore", nextQty, nextPrice * nextQty) end
     return b
 end
-local settings = { feePct=5, minProfit=0, minROI=20, maxSpend=100000, maxUnits=100 }
+local settings = { minProfit=0, minROI=20, maxSpend=100000 }
+equal(M.ParseMoney("1g 25s", "s"), 12500)
+equal(M.ParseMoney("1g25s", "g"), 12500)
+equal(M.ParseMoney("50s", "g"), 5000)
+equal(M.ParseMoney("2g", "s"), 20000)
+equal(M.ParseMoney("1,5g", "s"), 15000)
+equal(M.ParseMoney("20", "s"), 2000)
+equal(M.ParseMoney("20", "g"), 200000)
+equal(M.ParseMoney("1g 2g", "s"), nil)
+equal(M.ParseMoney("abc", "s"), nil)
+equal(M.ParseMoney("", "s"), nil)
+equal(M.MoneyInput(12500), "1g 25s")
+equal(M.MoneyInput(0), "0s")
+local unnamed = {}
+M.Add(unnamed, 123, "", 2, 200, 456)
+equal(unnamed[123].name, "Item #123")
+equal(unnamed[123].icon, 456)
+M.Add(unnamed, 123, "Copper Ore", 1, 100)
+equal(unnamed[123].name, "Copper Ore")
 local market = M.NewMarket()
 local a = book(100, 10, 201, 60)
 M.Add(a, 2, "Fractional unit price", 3, 10)
@@ -42,8 +60,20 @@ equal(result.samples, 0)
 equal(result.hourly, nil)
 equal(#M.Find(market, settings, 999), 0)
 equal(M.Record(market, a, 100000), false)
-local limited = { feePct=5, minProfit=0, minROI=20, maxSpend=100000, maxUnits=5 }
+local limited = { minProfit=0, minROI=20, maxSpend=999 }
 equal(#M.Find(market, limited, 100000), 0)
+local enough = { minProfit=0, minROI=20, maxSpend=1000, maxUnits=1, feePct=0 }
+equal(#M.Find(market, enough, 100000), 1)
+equal(M.Find(market, enough, 100000)[1].net, 900) -- ignore old unit/fee settings
+local big = M.NewMarket()
+M.Record(big, book(100, 150, 201, 60), 100000)
+equal(M.Find(big, settings, 100000)[1].units, 150)
+local outlier = M.NewMarket()
+M.Record(outlier, book(100, 10, 240000, 10), 100000)
+equal(#M.Find(outlier, settings, 100000), 0)
+local thin = M.NewMarket()
+M.Record(thin, book(100, 10, 151, 1), 100000)
+equal(#M.Find(thin, settings, 100000), 0)
 
 -- A cheap tier that shrinks by five units over two 15-minute intervals.
 local m = M.NewMarket()

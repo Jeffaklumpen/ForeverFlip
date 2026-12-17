@@ -6,8 +6,7 @@ local ahOpen = false
 local lastAttempt = 0
 local openedFromAH = false
 
-local defaults = { minROI = 20, minProfit = 1000, maxSpend = 100000,
-    maxUnits = 100, feePct = 5 }
+local defaults = { minROI = 20, minProfit = 1000, maxSpend = 100000 }
 
 function FF:Print(message)
     print("|cffffcd70ForeverFlip|r: " .. tostring(message))
@@ -26,7 +25,9 @@ local function initialize()
     for key, value in pairs(defaults) do
         if type(db.settings[key]) ~= "number" then db.settings[key] = value end
     end
-    db.schema = 2
+    -- The fee is now fixed for the faction auction house; max spend is the only quantity limit.
+    db.settings.maxUnits, db.settings.feePct = nil, nil
+    db.schema = 3
     if type(ForeverFlipCharacterDB) ~= "table" then ForeverFlipCharacterDB = {} end
     local character = ForeverFlipCharacterDB
     if type(character.markets) ~= "table" then character.markets = {} end
@@ -88,7 +89,7 @@ end
 local function stop(message)
     scan = nil
     FF:SetStatus(message)
-    if UI.scanButton then UI.scanButton:Enable() end
+    UI:UpdateScanButton()
 end
 
 local function finish()
@@ -116,11 +117,20 @@ local function finish()
     FF:Print(string.format("Scan complete: %d potential flips with current filters.", #(UI.results or M.Find(FF.market, FF.settings, GetMoney()))))
 end
 
-local function itemClass(id)
+local function itemMetadata(s, id)
+    s.itemMetadata = s.itemMetadata or {}
+    if s.itemMetadata[id] then return s.itemMetadata[id] end
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     if type(instant) ~= "function" then return nil end
-    local _, _, _, _, _, classID = instant(id)
-    return classID
+    local _, _, _, _, icon, classID = instant(id)
+    if classID == nil then return nil end
+    local meta = { classID = classID, icon = icon }
+    local tradeGoods = Enum and Enum.ItemClass and Enum.ItemClass.Tradegoods or 7
+    if classID == tradeGoods and C_Item and C_Item.GetItemNameByID then
+        meta.name = C_Item.GetItemNameByID(id)
+    end
+    s.itemMetadata[id] = meta
+    return meta
 end
 
 -- Returns false only if the listing data is incomplete. Bid-only listings are irrelevant.
@@ -130,13 +140,13 @@ local function addRow(s, index)
     if type(buyout) ~= "number" then return false end
     if buyout <= 0 then return true end
     if type(itemID) ~= "number" or itemID < 1 then return false end
-    local classID = itemClass(itemID)
-    if classID == nil then return false end
+    local meta = itemMetadata(s, itemID)
+    if not meta then return false end
     local tradeGoods = Enum and Enum.ItemClass and Enum.ItemClass.Tradegoods or 7
-    if classID ~= tradeGoods then return true end
+    if meta.classID ~= tradeGoods then return true end
     if type(count) ~= "number" or count < 1 then return false end
-    if not name and C_Item and C_Item.GetItemNameByID then name = C_Item.GetItemNameByID(itemID) end
-    M.Add(s.book, itemID, name, count, buyout)
+    if not M.HasName(name, itemID) then name = meta.name end
+    M.Add(s.book, itemID, name, count, buyout, meta.icon)
     s.tradeRows = s.tradeRows + 1
     return true
 end
@@ -173,6 +183,16 @@ local function processBatch()
     end
 end
 
+function FF:GetScanCooldown()
+    if not self.db then return 0 end
+    local now = time()
+    return math.max(0, (self.db.lastSuccessfulScan or 0) + 900 - now, lastAttempt + 60 - now)
+end
+
+function FF:IsScanning()
+    return scan ~= nil
+end
+
 function FF:StartScan()
     if scan then self:Print("A scan is already running."); return end
     if not selectMarket() then self:SetStatus(self.marketIssue); UI:Refresh(true); return end
@@ -189,7 +209,7 @@ function FF:StartScan()
         return
     end
     local now = time()
-    local remaining = math.max((self.db.lastSuccessfulScan or 0) + 900 - now, lastAttempt + 60 - now)
+    local remaining = self:GetScanCooldown()
     if remaining > 0 then
         self:SetStatus(string.format("Scan cooldown: %dm %ds remaining.", math.floor(remaining / 60), remaining % 60))
         return
