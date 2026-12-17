@@ -34,6 +34,18 @@ local prefix,_,seen=T.Plan(op,{{qty=4,total=200},{qty=30,total=3000},{qty=30,tot
 assert(prefix.qty==4 and prefix.cost==200 and prefix.cap==50 and prefix.sell==99 and seen.available==34)
 assert(not T.Plan(op,{{qty=4,total=400},{qty=30,total=3150}},FF.settings,100000)) -- collapsed resale price
 assert(not T.Plan(op,{{qty=4,total=400,own=true},{qty=30,total=6000}},FF.settings,100000))
+local recipe={id=13497,name="Recipe",category="Recipes",units=2,buy=80000,sell=119999}
+C_Item={GetItemMaxStackSizeByID=function() return 1 end}
+local rq,rc,nq,nc=M.DetailPrice({quantity=2,buyoutAmount=80000},recipe.id,false)
+assert(rq==2 and rc==160000 and nq==1 and nc==80000)
+local q2,c2,n2,nc2=M.DetailPrice({quantity=4,buyoutAmount=120000},recipe.id,false)
+local exact=T.Plan(recipe,{{qty=rq,total=rc,id=1,purchaseQty=nq,purchaseCost=nc},
+    {qty=q2,total=c2,id=2,purchaseQty=n2,purchaseCost=nc2}},
+    {maxSpend=300000,minROI=10,minProfit=10000},377286)
+assert(exact.qty==2 and exact.cost==160000 and exact.sell==119999 and exact.net==67998)
+assert(exact.stacks[1].qty==1 and exact.stacks[1].total==80000)
+C_Item.GetItemMaxStackSizeByID=function() return 20 end
+assert(not M.DetailPrice({quantity=4,buyoutAmount=120000},recipe.id,false))
 local calls={}
 local liveQty=4
 local nextPrice=200
@@ -43,6 +55,7 @@ local selectedAuction
 local dialogVisible=false
 local key={itemID=1,itemLevel=0,itemSuffix=0}
 local mode="commodity"
+C_Item={GetItemMaxStackSizeByID=function() return 1 end}
 local protectedCalls=0
 local function prohibited() protectedCalls=protectedCalls+1;error("Protected purchase API must not be called") end
 C_AuctionHouse={
@@ -60,7 +73,7 @@ C_AuctionHouse={
     HasFullItemSearchResults=function() return true end,
     GetNumItemSearchResults=function() return 2 end,
     GetItemSearchResultInfo=function(k,i)
-        return {itemKey=k,auctionID=i,quantity=i==1 and 4 or 30,buyoutAmount=i==1 and 400 or 6000}
+        return {itemKey=k,auctionID=i,quantity=i==1 and 4 or 30,buyoutAmount=i==1 and 100 or 200}
     end,
 }
 AuctionHouseFrame.CommoditiesBuyFrame={IsShown=function() return mode=="commodity" end,
@@ -68,7 +81,7 @@ AuctionHouseFrame.CommoditiesBuyFrame={IsShown=function() return mode=="commodit
         SetQuantitySelected=function(_,n) selectedQty=n;selectedCost=n*100 end,
         TotalPrice={GetAmount=function() return selectedCost end}}}
 AuctionHouseFrame.ItemBuyFrame={IsShown=function() return mode=="item" end,
-    ItemList={SetSelectedEntryByCondition=function(_,match) if match({auctionID=1,buyoutAmount=400}) then selectedAuction=1 end end}}
+    ItemList={SetSelectedEntryByCondition=function(_,match) if match({auctionID=1,buyoutAmount=100}) then selectedAuction=1 end end}}
 AuctionHouseFrame.BuyDialog={IsShown=function() return dialogVisible end,itemID=1,quantity=3}
 function AuctionHouseFrame:SelectBrowseResult(r) assert(r.itemKey.itemID==1);calls[#calls+1]="native" end
 assert(loadfile("ForeverFlip/Buy.lua"))("ForeverFlip",FF)
@@ -135,14 +148,14 @@ assert(B.active.phase=="review")
 assert(B:Action());event("ITEM_SEARCH_RESULTS_UPDATED",key);tick()
 assert(B.active.phase=="native" and selectedAuction==1)
 event("AUCTION_HOUSE_PURCHASE_COMPLETED",1)
-assert(#L:DB().lots==2 and L:DB().lots[1].cost==400)
+assert(#L:DB().lots==2 and L:DB().lots[1].cost==100 and L:DB().lots[1].qty==1)
 -- Pending actions do not count as purchases and recover after reload.
 local id=L:Begin(op,1,100,"commodity")
 L:RecoverPending()
 assert(L:DB().pending[id].status=="Unconfirmed - verify manually")
 assert(L:Stats().pending==1 and L:Stats().closed==1)
 print("Live price guard, quote rejection, confirmed buys, auction links and ledger tests passed")
-local p=L:DB().lots[1]
+local p=L:Confirm(L:Begin(op,4,400,"commodity"))
 assert(L:Link(p,{auctionID=14,itemKey=key,quantity=4,status=0}))
 assert(L:ReconcileAuction(p,14,380,0,2))
 assert(p.soldQty==2 and p.auctions[1].qty==2 and p.auctions[1].status=="Listed")

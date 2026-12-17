@@ -6,7 +6,7 @@ local ahOpen = false
 local lastAttempt = 0
 local openedFromAH = false
 
-local defaults = { minROI = 20, minProfit = 1000, maxSpend = 100000 }
+local defaults = { minROI = 20, minProfit = 1000, maxSpend = 100000, minSold = 0 }
 
 function FF:Print(message)
     print("|cffffcd70ForeverFlip|r: " .. tostring(message))
@@ -31,10 +31,24 @@ local function initialize()
     db.settings.category = nil
     if not M.SORT_KEYS[db.settings.sortKey] then db.settings.sortKey = "net" end
     if type(db.settings.sortAscending) ~= "boolean" then db.settings.sortAscending = false end
-    db.schema = 6
     if type(ForeverFlipCharacterDB) ~= "table" then ForeverFlipCharacterDB = {} end
     local character = ForeverFlipCharacterDB
     if type(character.markets) ~= "table" then character.markets = {} end
+    -- Old targeted scans could divide a grouped buyout by the availability.
+    -- Keep full replicate snapshots and the trading ledger, discard affected
+    -- price history and partial snapshots once per storage scope.
+    local function migrate(store)
+        if (store.schema or 0)<7 then
+            for _, market in pairs(store.markets) do
+                if market.targetChecked or (market.latest and market.latest.scope=="targeted") then
+                    market.history={}; market.targetChecked=nil
+                    if market.latest and market.latest.scope=="targeted" then market.latest=nil end
+                end
+            end
+            store.schema=7
+        end
+    end
+    migrate(db); migrate(character)
     if not M.IsRuleset(character.ruleset) then character.ruleset = nil end
     if type(db.minimap) ~= "table" then db.minimap = {} end
     if type(db.minimap.minimapPos) ~= "number" then db.minimap.minimapPos = 225 end

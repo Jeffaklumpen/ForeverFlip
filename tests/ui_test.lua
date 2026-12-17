@@ -74,6 +74,10 @@ function GetMoney() return 1000000 end
 local FF={}
 assert(loadfile("ForeverFlip/Market.lua"))("ForeverFlip",FF)
 local M=FF.Market
+assert(loadfile("ForeverFlip/Demand.lua"))("ForeverFlip",FF)
+FF.DemandImport={schema=1,key="EU / Normal / Horde",at=time()-3600,items={
+    [1]={sold=80,hours=24},[2]={sold=12,hours=24,avg=180}
+}}
 FF.settings={maxSpend=100000,minProfit=0,minROI=5,category="All items",sortKey="net"}
 FF.character={ruleset="Normal"}
 FF.market=M.NewMarket()
@@ -106,7 +110,9 @@ U.scanButton:Run("OnMouseUp")
 assert(not U.scanButton.ffPressed)
 assert(U.reviewPanel:GetParent()==U.discover and not U.reviewAction:IsEnabled())
 assert(U.rows[1].reviewButton and U.rows[1].reviewButton:GetText()=="Buy")
-assert(#U.headerDividers==7 and #U.rows[1].dividers==7)
+assert(not U.headerDividers and not U.rows[1].dividers)
+assert(U.minSold and U.demandStatus:GetText():find("auctionhouse.tk.gg"))
+assert(U.rows[1].cells[7]:GetText():find("~"))
 assert(U.reviewBuyQty:GetText()=="-")
 assert(U.countMetric:GetText()=="2")
 assert(U.rows[1].itemName:GetText()~="" and U.rows[1].icon.texture)

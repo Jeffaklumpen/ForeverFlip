@@ -221,7 +221,9 @@ function T:ReadDetail(s)
             -- Do not present an item with our own cheapest auctions as a buy plan.
             if r.containsOwnerItem or r.containsAccountItem then return false end
             if M.IsEquipment(e.category) and not M.IsPlainEquipmentLink(r.itemLink,e.id) then return false end
-            M.Add(book,e.id,e.name,qty,isCommodity and price*qty or price,e.icon,e.category)
+            local count,total=M.DetailPrice(r,e.id,isCommodity)
+            if not count then return false end
+            M.Add(book,e.id,e.name,count,total,e.icon,e.category)
         end
     end
     if book[e.id] then

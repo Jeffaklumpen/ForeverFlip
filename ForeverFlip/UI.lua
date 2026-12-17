@@ -88,13 +88,6 @@ local function divider(parent,x,y,w)
     t:SetColorTexture(0.55,0.43,0.21,0.76)
     return t
 end
-local function columnDivider(parent,x,y,height,header)
-    local t=parent:CreateTexture(nil,"ARTWORK",nil,2)
-    t:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y)
-    t:SetSize(header and 2 or 1,height)
-    t:SetColorTexture(.67,.54,.32,header and .72 or .42)
-    return t
-end
 local function artwork(parent,name,x,y,w,h,layer)
     local t=parent:CreateTexture(nil,layer or "ARTWORK")
     t:SetSize(w,h); t:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y);t:SetTexture(ART..name)
@@ -280,7 +273,7 @@ end
 function UI:BuildTradeTooltip()
     if self.tradeTooltip then return self.tradeTooltip end
     local f=CreateFrame("Frame",nil,UIParent,"BackdropTemplate")
-    f:SetSize(370,421)
+    f:SetSize(390,556)
     f:SetFrameStrata("TOOLTIP")
     f:SetClampedToScreen(true)
     surface(f,C.root,C.gold)
@@ -302,10 +295,17 @@ function UI:BuildTradeTooltip()
     f.sell=tooltipValue(f,"Suggested each", -250)
     text(f,"MARKET",16,-278,150,13,C.goldBright)
     f.nextPrice=tooltipValue(f,"Next price (units)", -297)
-    f.activity=tooltipValue(f,"AH activity / day", -318)
-    f.activityHint=text(f,"",16,-342,338,12,C.muted)
-    text(f,"Includes 5% AH fee. Deposits & unsold items not included.",16,-377,340,12,C.muted)
-    text(f,"Click item to review verified live prices.",16,-397,340,12,C.goldBright)
+    f.activity=tooltipValue(f,"Est. sold / day", -318)
+    f.coverage=tooltipValue(f,"Observed volume / hours", -339)
+    f.eta=tooltipValue(f,"Market volume time", -360)
+    f.score=tooltipValue(f,"Flip Score (0-100)", -381)
+    f.avg=tooltipValue(f,"Recent avg. sale price", -402)
+    f.last=tooltipValue(f,"Last estimated sale", -423)
+    f.activityHint=text(f,"",16,-448,358,12,C.muted)
+    f.activityHint:SetWordWrap(true); f.activityHint:SetHeight(31)
+    f.source=text(f,"",16,-485,358,12,C.muted)
+    f.source:SetWordWrap(true); f.source:SetHeight(34)
+    text(f,"Click item to review verified live prices.",16,-534,358,12,C.goldBright)
     f:Hide()
     self.tradeTooltip=f
     return f
@@ -326,15 +326,22 @@ function UI:ShowTradeTooltip(row)
     f.cost:SetText(money(r.cost))
     f.sell:SetText(money(r.sell))
     f.nextPrice:SetText(money(r.nextPrice).." ("..(r.support or 0)..")")
-    if r.daily then
-        f.activity:SetText(string.format("%.0f / day",r.daily))
-        f.activityHint:SetText(string.format("%.1f / hour • listing reductions, not confirmed sales",r.hourly))
-    elseif M.IsEquipment(r.category) then
-        f.activity:SetText("Not measured")
-        f.activityHint:SetText("Equipment variants make activity unreliable.")
+    local d=r.demand
+    if d then
+        f.activity:SetText(FF.Demand.Rate(d.daily).." ("..FF.Demand.Rate(d.daily/24).."/h)")
+        f.coverage:SetText(d.sold.." / "..d.hours.."h")
+        f.eta:SetText(FF.Demand.Time(d.marketHours))
+        f.score:SetText(tostring(r.flipScore).." / 100")
+        f.avg:SetText(d.avg and money(d.avg) or "-")
+        f.last:SetText(d.last and (math.floor((time()-d.last)/3600).."h ago") or "-")
+        f.activityHint:SetText(d.priceRisk and "Suggested price exceeds recent average; timing unreliable."
+            or (d.nc and "Non-commodity: sales inferred, none confirmed." or "Estimated market sales; not guaranteed personal sales."))
+        f.source:SetText("auctionhouse.tk.gg | "..math.floor(d.age/3600).."h old. Time assumes no new competition.")
     else
-        f.activity:SetText("Learning")
-        f.activityHint:SetText("Requires repeated price observations; not confirmed sales.")
+        f.activity:SetText(r.demandState or "No data")
+        f.coverage:SetText("-"); f.eta:SetText("-"); f.score:SetText("-"); f.avg:SetText("-"); f.last:SetText("-")
+        f.activityHint:SetText(r.daily and ("Local activity: "..string.format("%.0f",r.daily).."/day (not sales).") or "No reliable external sales estimate.")
+        f.source:SetText("Run Update Demand.cmd for recent market sales.")
     end
     f:ClearAllPoints()
     f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5)
@@ -460,16 +467,19 @@ function UI:Build()
     self.goldMetric=metric(discover,776,-148,245,"Available gold",money(GetMoney()),C.goldBright,"Gold")
 
     local s=FF.settings
-    self.budget=edit(discover,"Max spend / flip",273,-276,168,M.MoneyInput(s.maxSpend),
+    self.budget=edit(discover,"Max spend / flip",273,-276,139,M.MoneyInput(s.maxSpend),
         {"Maximum total cost of one flip.","Examples: 2g, 50s, 1g 25s. A bare number means gold."})
-    self.profit=edit(discover,"Minimum profit",461,-276,168,M.MoneyInput(s.minProfit),
+    self.profit=edit(discover,"Minimum profit",425,-276,139,M.MoneyInput(s.minProfit),
         {"Minimum estimated total net profit.","Examples: 50s, 2g, 1g 25s. A bare number means silver."})
-    self.roi=edit(discover,"Minimum return %",649,-276,168,s.minROI,
+    self.roi=edit(discover,"Minimum return %",577,-276,139,s.minROI,
         {"Estimated net profit divided by total purchase cost.","25% means a 1g purchase should earn at least 25s."})
-    button(discover,"Apply filters",842,-274,179,42,function() UI:Apply() end,true)
-    self.scanScope=text(discover,"",260,-323,755,12,C.muted,"RIGHT")
+    self.minSold=edit(discover,"Min sold / day",729,-276,139,s.minSold or 0,
+        {"Estimated market units sold per day (not your sales).","0 disables this filter; a positive value requires recent external data."})
+    button(discover,"Apply filters",882,-274,139,42,function() UI:Apply() end,true)
+    self.demandStatus=text(discover,"",260,-323,480,12,C.muted)
+    self.scanScope=text(discover,"",760,-323,255,12,C.muted,"RIGHT")
 
-    local settingsPanel=panel(f,719,-88,330,141,C.surface,C.gold,"Ornate")
+    local settingsPanel=panel(f,719,-88,330,190,C.surface,C.gold,"Ornate")
     self.settingsPanel=settingsPanel
     settingsPanel:EnableMouse(true)
     settingsPanel:SetFrameLevel(f:GetFrameLevel()+40)
@@ -484,6 +494,10 @@ function UI:Build()
         end)
     end
     text(settingsPanel,"Saved separately for each character.",16,-111,298,13,C.muted)
+    button(settingsPanel,"Sort by Flip Score",16,-139,298,34,function()
+        FF.settings.sortKey="flipScore"; FF.settings.sortAscending=false
+        UI:Refresh(true); settingsPanel:Hide()
+    end)
     settingsPanel:Hide()
 
     -- Dedicated table and dedicated review panel: never cover the buttons
@@ -496,13 +510,10 @@ function UI:Build()
         {label="Sell each", x=360, w=81, key="sell"},
         {label="Est. profit", x=443, w=86, key="net"},
         {label="Return", x=531, w=60, key="roi"},
-        {label="Activity", x=593, w=83, key="daily"},
+        {label="Sold/day", x=593, w=83, key="soldPerDay"},
     }
     self.columns=columns
     local header=panel(tablePane,1,-1,759,44,C.surface,nil,"Card")
-    self.headerDividers={}
-    for j=2,#columns do self.headerDividers[#self.headerDividers+1]=columnDivider(header,columns[j].x-6,-5,34,true) end
-    self.headerDividers[#self.headerDividers+1]=columnDivider(header,675,-5,34,true)
     for _,col in ipairs(columns) do
         local current=col
         local h=CreateFrame("Button",nil,header)
@@ -524,17 +535,14 @@ function UI:Build()
         skin(row,"ButtonSelected",10,0.82);skinVisible(row,false)
         local hi=row:CreateTexture(nil,"HIGHLIGHT")
         hi:SetAllPoints();hi:SetColorTexture(unpack(C.hover))
-        divider(row,8,-51,741):SetColorTexture(.45,.40,.28,.82)
-        row.dividers={}
-        for j=2,#columns do row.dividers[#row.dividers+1]=columnDivider(row,columns[j].x-7,-3,46,false) end
-        row.dividers[#row.dividers+1]=columnDivider(row,674,-3,46,false)
+        divider(row,8,-51,741):SetColorTexture(.24,.29,.21,.65)
         local iconFrame=artwork(row,"ButtonDark",8,-5,43,43)
         row.icon=row:CreateTexture(nil,"ARTWORK",nil,1)
         row.icon:SetSize(37,37)
         row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",11,-8)
         row.icon:SetTexCoord(.07,.93,.07,.93)
-        row.itemName=text(row,"",58,-8,161,15,C.text)
-        row.detail=text(row,"",58,-29,161,12,C.muted)
+        row.itemName=text(row,"",58,-8,166,15,C.text)
+        row.detail=text(row,"",58,-29,166,12,C.muted)
         row.cells={}
         for j=2,#columns do
             local col=columns[j]
@@ -566,7 +574,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.6.2-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.0-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -586,12 +594,15 @@ function UI:Apply()
     local budget = M.ParseMoney(self.budget:GetText(), "g")
     local profit = M.ParseMoney(self.profit:GetText(), "s")
     local roi = tonumber((self.roi:GetText():gsub(",", ".")))
-    if not budget or not profit or not roi or roi < 0 or roi > 10000 or roi ~= roi then
-        FF:Print("Enter amounts like 1g 25s, 50s or 2g. Return must be a non-negative percentage.")
+    local minSold = tonumber((self.minSold:GetText():gsub(",", ".")))
+    if not budget or not profit or not roi or roi < 0 or roi > 10000 or roi ~= roi or not minSold or minSold<0 or minSold>1000000000 or minSold~=minSold then
+        FF:Print("Enter amounts like 1g 25s, 50s or 2g. Return and minimum sold/day must be non-negative numbers.")
         return false
     end
     local s = FF.settings
-    s.minROI, s.minProfit, s.maxSpend = roi, profit, budget
+    s.minROI, s.minProfit, s.maxSpend, s.minSold = roi, profit, budget, minSold
+    self.minSold:SetText(tostring(minSold))
+    self.minSold:ClearFocus()
     self.roi:SetText(tostring(s.minROI))
     self.profit:SetText(M.MoneyInput(s.minProfit))
     self.budget:SetText(M.MoneyInput(s.maxSpend))
@@ -669,6 +680,7 @@ function UI:Refresh(reset)
         if b.ffSelected then b.ffCheck:Show() else b.ffCheck:Hide() end
         refreshButton(b)
     end
+    self.demandStatus:SetText(FF.Demand and FF.Demand:Status(FF.marketKey,time()) or "No sales data")
     local latest=FF.market and FF.market.latest
     if latest and latest.scope=="targeted" then
         self.scanScope:SetText(string.format("Checked %d / %d",latest.checked or 0,latest.candidates or 0))
@@ -692,12 +704,6 @@ function UI:Refresh(reset)
     self:UpdateSortHeaders()
     self:Render()
     self:UpdateScanButton()
-end
-
-local function activityText(rate)
-    if rate == nil then return "Learning" end
-    if rate > 0 and rate < 1 then return "<1" end
-    return string.format("%.0f", rate)
 end
 
 function UI:Render()
@@ -725,12 +731,14 @@ function UI:Render()
             row.cells[4]:SetText(money(r.sell))
             row.cells[5]:SetText("+" .. money(r.net))
             row.cells[6]:SetText(string.format("%.0f%%", r.roi))
-            if M.IsEquipment(r.category) then
-                row.cells[7]:SetText("Not measured")
-                row.activityHour:SetText("Gear variants")
+            if r.demand then
+                row.cells[7]:SetText(FF.Demand.Rate(r.soldPerDay))
+                row.cells[7]:SetTextColor(unpack(r.soldPerDay==0 and C.muted or C.goldBright))
+                row.activityHour:SetText((r.demand.label or "").." | "..tostring(r.flipScore or "-"))
             else
-                row.cells[7]:SetText(activityText(r.daily))
-                row.activityHour:SetText(r.hourly and string.format("%.1f / hour", r.hourly) or "No volume yet")
+                row.cells[7]:SetText("-")
+                row.cells[7]:SetTextColor(unpack(C.muted))
+                row.activityHour:SetText(r.demandState or "No data")
             end
             local selected=self.reviewOp and self.reviewOp.id==r.id
             skinVisible(row,not not selected)
@@ -882,7 +890,7 @@ function UI:RefreshReview()
     if s and s.phase=="review" then
         local stack=s.kind=="item" and p.stacks[1]
         local qty=stack and stack.qty or p.qty
-        self.reviewNote:SetText(stack and ("Next stack: "..stack.qty.." units for "..money(stack.total)..". Confirm in WoW.")
+        self.reviewNote:SetText(stack and ("Next buy: "..stack.qty.." for "..money(stack.total)..". Profit assumes whole plan bought. Confirm in WoW.")
             or "Opens WoW's buy panel and fills the verified quantity. You confirm there.")
         self.reviewAction:SetText("Open AH - "..qty.." units")
         self.reviewAction:Enable()

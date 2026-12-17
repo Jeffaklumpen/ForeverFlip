@@ -32,7 +32,13 @@ function T.Plan(op,rows,settings,funds)
                 observation.availableCost=observation.availableCost+r.total
             end
         end
-        if r.id then t.stacks[#t.stacks+1]={id=r.id,qty=r.qty,total=r.total,unit=unit} end
+        if r.id then
+            local q,c=r.purchaseQty or r.qty,r.purchaseCost or r.total
+            if not positive(q) or not positive(c) or q>r.qty or c>r.total or math.ceil(c/q)~=unit then
+                return nil,"Unverified native auction price."
+            end
+            t.stacks[#t.stacks+1]={id=r.id,qty=q,total=c,unit=unit}
+        end
     end
     if observation.available==0 then return fail("No buyable stock remains at the scan price.") end
     table.sort(prices)

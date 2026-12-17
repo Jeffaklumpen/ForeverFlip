@@ -97,7 +97,9 @@ local function rows(s)
             if not r or not keyEquals(r.itemKey,s.key) then return end
             if r.buyoutAmount and r.buyoutAmount>0 then
                 if type(r.auctionID)~="number" then return end
-                out[#out+1]={qty=r.quantity,total=r.buyoutAmount,id=r.auctionID,own=r.containsOwnerItem or r.containsAccountItem}
+                local qty,total,purchaseQty,purchaseCost=M.DetailPrice(r,s.op.id,false)
+                if not qty then return nil end
+                out[#out+1]={qty=qty,total=total,id=r.auctionID,purchaseQty=purchaseQty,purchaseCost=purchaseCost,own=r.containsOwnerItem or r.containsAccountItem}
             end
         end
     end
@@ -112,6 +114,10 @@ local function build(s)
     if not full(s) then return nil,"Live price results are incomplete. Review again." end
     local list=rows(s)
     if not list then return nil,"Incomplete live listings. Try again." end
+    if (FF.settings.minSold or 0)>0 then
+        local d=FF.Demand and FF.Demand:Lookup(s.op.id,s.op.category,FF.marketKey,time())
+        if not d or d.daily<FF.settings.minSold then return nil,"Sales data no longer meets your minimum sold/day." end
+    end
     local p,err,observation=T.Plan(s.op,list,FF.settings,GetMoney())
     B.observation=observation
     return p,err

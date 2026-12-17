@@ -176,6 +176,34 @@ function M.MarketIdentity(region, ruleset, faction)
     return key, regionLabel .. " / " .. ruleset .. " / " .. faction, hasRegion
 end
 
+-- Item search results can group identical non-stackable auctions. The displayed
+-- buyout belongs to ONE auction, not the available quantity. Replicate rows,
+-- by contrast, use actual stack totals. Unknown stack grouping fails closed.
+function M.DetailPrice(row, id, commodity)
+    local qty = row.quantity
+    local price = commodity and row.unitPrice or row.buyoutAmount
+    if type(qty) ~= "number" or qty < 1 or qty % 1 ~= 0
+        or type(price) ~= "number" or price <= 0 or price % 1 ~= 0 then return end
+    if commodity then return qty, price * qty end
+    if qty == 1 then return 1, price, 1, price end
+    local maxStack
+    if C_Item and C_Item.GetItemMaxStackSizeByID then
+        local ok, n = pcall(C_Item.GetItemMaxStackSizeByID, id)
+        if ok then maxStack = n end
+    end
+    if not maxStack or maxStack < 1 then
+        local getInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+        if getInfo then
+            local ok, _, _, _, _, _, _, _, n = pcall(getInfo, id)
+            if ok then maxStack = n end
+        end
+    end
+    if maxStack == 1 then return qty, price * qty, 1, price end
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    -- Grouped vs stack total is not established for stackable noncommodities.
+    return nil
+end
+
 function M.Add(book, id, name, count, buyout, icon, category, quality)
     if type(id) ~= "number" or type(count) ~= "number" or count < 1
         or type(buyout) ~= "number" or buyout <= 0 then return end
@@ -336,7 +364,7 @@ function M.Find(market, settings, money)
                 and net > 0 and net >= (settings.minProfit or 1000)
                 and roi >= (settings.minROI or 20) then
                 local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
-                results[#results + 1] = {
+                local result = {
                     id = id, name = M.DisplayName(item.name, id), icon = item.icon,
                     category = category, quality = item.quality, units = qty, buy = low,
                     nextPrice = nextPrice, sell = target, cost = cost, net = net,
@@ -345,6 +373,13 @@ function M.Find(market, settings, money)
                     supply = M.Total(item), hourly = hourly, daily = daily,
                     intervals = intervals, seconds = seconds,
                 }
+                if FF.Demand then
+                    FF.Demand:Enrich(result, item, FF.marketKey, time())
+                end
+                local minSold = settings.minSold or 0
+                if minSold <= 0 or (result.soldPerDay and result.soldPerDay >= minSold) then
+                    results[#results + 1] = result
+                end
             end
         end
     end
@@ -358,7 +393,7 @@ function M.Find(market, settings, money)
     return results
 end
 
-M.SORT_KEYS = { name=true, units=true, cost=true, sell=true, net=true, roi=true, daily=true }
+M.SORT_KEYS = { name=true, units=true, cost=true, sell=true, net=true, roi=true, daily=true, soldPerDay=true, flipScore=true }
 
 -- Sort nil activity after measured activity in either direction.
 function M.Sort(results, key, ascending)

@@ -11,7 +11,7 @@ local clock=10
 function GetTime() return clock end
 function time() return 100000+math.floor(clock) end
 function GetItemInfoInstant(id) return id,nil,nil,nil,1000+id,({[1]=7,[2]=0,[3]=4})[id] end
-C_Item={GetItemNameByID=function(id) return "Test "..id end}
+C_Item={GetItemMaxStackSizeByID=function() return 1 end,GetItemNameByID=function(id) return "Test "..id end}
 local FF={UI={frame=true,Refresh=function() end}}
 function FF:SetStatus(msg) self.status=msg end
 function FF:Print(msg) self.message=msg end
@@ -37,7 +37,7 @@ C_AuctionHouse={
     SendSearchQuery=function(key) current=key; call("search",key); itemFull=false end,
     GetNumItemSearchResults=function() return 2 end,
     GetItemSearchResultInfo=function(key,index)
-        return {itemKey=key,quantity=10,buyoutAmount=index==1 and 1000 or 2000}
+        return {itemKey=key,quantity=10,buyoutAmount=index==1 and 100 or 200}
     end,
     HasFullItemSearchResults=function() return itemFull end,
     RequestMoreItemSearchResults=function() pageRequested=true; itemFull=true end,

@@ -2,7 +2,21 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.6.2-alpha — live quantity re-planning within the user budget, visible live stock even on rejection, and clearer table dividers; in-game verification required.** No background or unattended purchases, auto-posting or auto-cancelling; all purchases require an explicit click. No external data connection or account credentials.
+**Version 0.7.0-alpha — external estimated sales/day, demand filtering, Flip Score, grouped item-price correction, and clean table styling.** All purchases require native WoW confirmation. No background or unattended purchases, auto-posting or auto-cancelling.
+
+## Sales speed (optional, Windows)
+
+1. Install the entire inner `ForeverFlip` folder, including `DemandData.lua`, `Update Demand.cmd` and `UpdateDemand.ps1`, into your AddOns folder.
+2. With the game closed, double-click **Update Demand.cmd** in the installed folder. Press Enter for EU / Normal / Horde, or select your market. No account or API key is needed. If Windows blocks the downloaded script, review its contents and use file Properties > Unblock on the script if you trust it; no global execution-policy change is needed.
+3. Restart WoW. The Discover tab shows the data age, estimated units sold per day and a speed label plus Flip Score. Hover for observed units, covered hours, average estimated sale price and rough market-volume time. Set **Min sold / day** to exclude items without sufficient recent sales estimates, or use 0 to include unknowns. Settings > Sort by Flip Score ranks by the heuristic.
+4. Repeat the updater when needed (at most once per hour; data older than 24h is not used). It replaces only the external dataset for the selected market, not your scans or flip ledger. Switching markets requires updating for the new market. Normal/PvP EU/US are supported; RP mapping is not confirmed, so external demand is disabled there.
+
+External data: [auctionhouse.tk.gg/data](https://auctionhouse.tk.gg/data/). The public API compares hourly auction snapshots; sales are a mix of inferred and confirmed units, and non-commodity sales are inferred only. The addon requires at least 18 hours of comparable observations, extrapolates units to 24h, and distinguishes missing data from zero observed sales. Gear variants are not scored. Market time is an illustrative volume-based estimate, not the expected time of an individual sale, and is omitted when suggested price materially exceeds recent estimated sale price. Flip Score weights volume-based liquidity (65%), margin (20%), coverage (15%), discounts non-commodity estimates, and caps price-risk items at 25. This data does not supply or override live purchase prices.
+
+**Price correction:** grouped non-stackable auctions are priced per individual listing, not per displayed availability group. The live plan shows the whole profitable tier but selects one actual item at the verified buyout for native confirmation. Ambiguous stackable item rows are skipped. Existing targeted snapshots and related price history from prior versions are discarded once; unaffected full scans and the My Flips ledger are retained.
+
+
+
 
 ## Install on Windows
 
