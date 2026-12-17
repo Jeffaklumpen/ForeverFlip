@@ -143,3 +143,24 @@ equal(mixed[1].id, 2); equal(mixed[3].id, 1)
 M.Record(expanded, all, 100900, "all")
 equal(expanded.history[4][2].seconds, nil) -- equipment activity is intentionally not measured
 print("Category, equipment, and sorting tests passed")
+
+-- Multiple selections produce the actual server class filter list.
+local selection=M.NormalizeCategories({["Trade Goods"]=true,Consumables=true,Recipes=false})
+equal(M.CategoryCount(selection),2)
+local classes=M.ClassFilters(selection)
+local classSet={}
+for _,v in ipairs(classes) do classSet[v.classID]=true end
+assert(classSet[0] and classSet[7] and not classSet[4] and not classSet[9])
+assert(M.Selected({categories=selection},"Consumables"))
+assert(not M.Selected({categories=selection},"Weapons"))
+local partial=M.NewMarket()
+local old={}
+M.Add(old,1,"Copper",5,500)
+M.Add(old,2,"Ore",5,500)
+M.Record(partial,old,10000,"all")
+local current={}
+M.Add(current,1,"Copper",3,300)
+M.Record(partial,current,11000,"targeted")
+equal(#partial.history[2],1) -- unchecked is not vanished
+equal(partial.history[1][2].removed,2)
+print("Multi-category scope and missing item tests passed")

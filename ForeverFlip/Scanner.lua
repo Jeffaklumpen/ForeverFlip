@@ -27,10 +27,11 @@ local function initialize()
     end
     -- The fee is now fixed for the faction auction house; max spend is the only quantity limit.
     db.settings.maxUnits, db.settings.feePct = nil, nil
-    if not M.IsCategory(db.settings.category) then db.settings.category = "All items" end
+    db.settings.categories = M.NormalizeCategories(db.settings.categories, db.settings.category)
+    db.settings.category = nil
     if not M.SORT_KEYS[db.settings.sortKey] then db.settings.sortKey = "net" end
     if type(db.settings.sortAscending) ~= "boolean" then db.settings.sortAscending = false end
-    db.schema = 4
+    db.schema = 5
     if type(ForeverFlipCharacterDB) ~= "table" then ForeverFlipCharacterDB = {} end
     local character = ForeverFlipCharacterDB
     if type(character.markets) ~= "table" then character.markets = {} end
@@ -56,7 +57,7 @@ local function selectMarket()
 end
 
 function FF:SetRuleset(ruleset)
-    if scan then self:Print("Finish the scan before changing the market."); return end
+    if self:IsScanning() then self:Print("Finish the scan before changing the market."); return end
     if not M.IsRuleset(ruleset) then return end
     if not FF.db then initialize() end
     FF.character.ruleset = ruleset
@@ -217,16 +218,24 @@ function FF:GetScanCooldown()
 end
 
 function FF:IsScanning()
-    return scan ~= nil
+    return scan ~= nil or (self.Targeted and self.Targeted.active ~= nil)
 end
 
-function FF:StartScan()
-    if scan then self:Print("A scan is already running."); return end
+function FF:StopScan()
+    if self.Targeted and self.Targeted.active then self.Targeted:Finish(true); return end
+    if scan then stop("Full scan stopped. Previous scan preserved.") end
+end
+
+function FF:StartScan(mode)
+    if self:IsScanning() then self:Print("A scan is already running."); return end
     if not selectMarket() then self:SetStatus(self.marketIssue); UI:Refresh(true); return end
     local auctionFrame = getAuctionFrame()
     if not ahOpen and not (auctionFrame and auctionFrame:IsShown()) then
         self:SetStatus("Open an auctioneer before scanning.")
         return
+    end
+    if mode == "targeted" then
+        return self.Targeted:Start(self.market,self.settings.categories,math.min(self.settings.maxSpend,GetMoney()))
     end
     if not C_AuctionHouse or type(C_AuctionHouse.ReplicateItems) ~= "function"
         or type(C_AuctionHouse.GetNumReplicateItems) ~= "function"
@@ -244,7 +253,6 @@ function FF:StartScan()
     lastAttempt = now
     scan = { phase = "waiting", started = GetTime(), book = {}, retry = {},
         includedRows = 0, skippedGear = 0, unknownGear = {}, gearRows = {} }
-    UI.scanButton:Disable()
     self:SetStatus("Requesting auction data (full scan)...")
     local ok, err = pcall(C_AuctionHouse.ReplicateItems)
     if not ok then

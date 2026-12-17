@@ -80,6 +80,9 @@ FF.db={minimap={}}
 function FF:Print(s) self.message=s end
 function FF:ToggleWindow(fromAH) self.fromAH=fromAH end
 function FF:GetScanCooldown() return self.cooldown or 0 end
+function FF:IsScanning() return self.scanning or false end
+function FF:StartScan(mode) self.mode=mode end
+function FF:StopScan() self.scanning=false end
 local book={}
 M.Add(book,1,"Copper Ore",10,1000,123,"Trade Goods",1)
 M.Add(book,1,"Copper Ore",30,6000,123,"Trade Goods",1)
@@ -92,13 +95,19 @@ U:Show()
 assert(U.frame:IsShown() and #U.results==2)
 assert(U.countMetric:GetText()=="2")
 assert(U.rows[1].itemName:GetText()~="" and U.rows[1].icon.texture)
-U.categoryButton:Run("OnClick")
-assert(U.categoryMenu:IsShown())
-U.categoryButtons.Consumables:Run("OnClick")
-assert(not U.categoryMenu:IsShown() and #U.results==1 and U.results[1].id==2)
+assert(M.CategoryCount(FF.settings.categories)==2)
+assert(U.categoryButtons.Consumables.ffCheck:IsShown() and U.categoryButtons["Trade Goods"].ffCheck:IsShown())
+U.categoryButtons["Trade Goods"]:Run("OnClick")
+assert(#U.results==1 and U.results[1].id==2)
+U.rows[1]:Run("OnEnter")
+assert(U.tradeTooltip:IsShown() and U.tradeTooltip.quantity:GetText()=="10 units")
+assert(U.tradeTooltip.cost:GetText()=="10s")
+U.rows[1]:Run("OnLeave")
+assert(not U.tradeTooltip:IsShown())
 U.rows[1]:Run("OnClick")
 assert(FF.message:find("Healing Potion",1,true))
-U.categoryButtons["All items"]:Run("OnClick")
+U.categoryButtons["Trade Goods"]:Run("OnClick")
+assert(#U.results==2)
 U:SortBy("name")
 assert(U.results[1].id==1)
 U:SortBy("name")
@@ -108,9 +117,17 @@ U.profit:SetText("10s")
 assert(U:Apply() and FF.settings.maxSpend==12500 and FF.settings.minProfit==1000)
 FF.cooldown=585
 U:UpdateScanButton()
-assert(U.scanButton:GetText()=="Scan in 9:45" and not U.scanButton:IsEnabled())
+assert(U.fullButton:GetText()=="Full scan in 9:45" and not U.fullButton:IsEnabled())
+assert(U.scanButton:IsEnabled() and U.scanButton:GetText()=="Scan selected")
+U.scanButton:Run("OnClick")
+assert(FF.mode=="targeted")
+FF.scanning=true
+U:UpdateScanButton()
+assert(U.scanButton:GetText()=="Stop scan")
+U.scanButton:Run("OnClick")
+assert(not FF.scanning)
 U.frame:Hide()
-assert(not U.categoryMenu:IsShown())
+assert(not U.tradeTooltip:IsShown())
 print("UI mock tests passed")
 
 AuctionHouseFrame=CreateFrame("Frame","AuctionHouseFrame",UIParent)

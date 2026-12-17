@@ -37,6 +37,45 @@ function M.IsCategory(category)
     return false
 end
 
+-- A selection set is shared by the category scan and the results filter.
+function M.NormalizeCategories(selected, legacy)
+    local result = {}
+    if type(selected) == "table" then
+        for _, name in ipairs(M.CATEGORIES) do
+            if name ~= "All items" and selected[name] then result[name] = true end
+        end
+    elseif M.IsCategory(legacy) and legacy ~= "All items" then
+        result[legacy] = true
+    else
+        -- Start with the two most common stackable categories. The player
+        -- can select every category explicitly for a wider scan.
+        result["Trade Goods"], result.Consumables = true, true
+    end
+    return result
+end
+
+function M.CategoryCount(selection)
+    local n = 0
+    for _, name in ipairs(M.CATEGORIES) do
+        if name ~= "All items" and selection and selection[name] then n = n + 1 end
+    end
+    return n
+end
+
+function M.ClassFilters(selection)
+    local filters = {}
+    for classID, name in pairs(classCategories) do
+        if selection and selection[name] then filters[#filters + 1] = { classID = classID } end
+    end
+    table.sort(filters, function(a,b) return a.classID < b.classID end)
+    return filters
+end
+
+function M.Selected(settings, category)
+    if type(settings.categories) == "table" then return not not settings.categories[category] end
+    return not settings.category or settings.category == "All items" or settings.category == category
+end
+
 function M.IsEquipment(category)
     return category == "Weapons" or category == "Armor"
 end
@@ -201,10 +240,15 @@ function M.Record(market, book, now, scope)
     local old = market.latest
     if old and now <= old.at then return false end
     local dt = old and (now - old.at) or 0
-    local validInterval = dt >= M.MIN_INTERVAL and dt <= M.MAX_INTERVAL
     local ids = {}
     for id in pairs(book) do ids[id] = true end
-    if old then for id in pairs(old.book) do ids[id] = true end end
+    -- A targeted scan checks only some item keys. Missing items are unknown,
+    -- not removed auctions. Never infer disappearance from a partial scope.
+    if old and scope ~= "targeted" then
+        for id, item in pairs(old.book) do
+            if scope == "all" or M.Category(item) == "Trade Goods" then ids[id] = true end
+        end
+    end
     for id in pairs(ids) do
         local current = book[id]
         local previous = old and old.book[id]
@@ -214,9 +258,11 @@ function M.Record(market, book, now, scope)
         local row = { at = now, low = low }
         -- Gear with unavailable links can disappear from the observed book
         -- without selling. Do not extrapolate gear activity from that data.
-        if validInterval and previous and not M.IsEquipment(M.Category(previous)) then
+        local actualDt = previous and ((current and current.observedAt or now) - (previous.observedAt or old.at)) or dt
+        if previous and actualDt >= M.MIN_INTERVAL and actualDt <= M.MAX_INTERVAL
+            and not M.IsEquipment(M.Category(previous)) and (current or scope ~= "targeted") then
             row.removed = M.Removed(previous, current)
-            row.seconds = dt
+            row.seconds = actualDt
         end
         history[#history + 1] = row
     end
@@ -269,8 +315,7 @@ function M.Find(market, settings, money)
     local cap = math.min(settings.maxSpend or 100000, money or math.huge)
     for id, item in pairs(latest.book) do
         local category = M.Category(item)
-        local selected = settings.category or "All items"
-        local prices = (selected == "All items" or selected == category) and M.Prices(item) or {}
+        local prices = M.Selected(settings, category) and M.Prices(item) or {}
         if #prices >= 2 then
             local low, nextPrice = prices[1], prices[2]
             local qty = item.levels[low]
