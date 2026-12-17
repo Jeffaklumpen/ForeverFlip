@@ -9,6 +9,61 @@ M.MIN_INTERVAL = 5 * 60
 M.MAX_INTERVAL = 2 * 3600
 M.AH_FEE_PCT = 5 -- Standard faction AH (Horde/Alliance), not neutral Blackwater.
 
+-- Match the categories in Forever's Buy pane. Related class IDs are grouped
+-- deliberately (e.g. quivers with containers and reagents with trade goods).
+M.CATEGORIES = { "All items", "Trade Goods", "Consumables", "Weapons", "Armor",
+    "Containers", "Ammo", "Recipes", "Quest Items", "Miscellaneous" }
+local classCategories = {
+    [0]="Consumables", [1]="Containers", [2]="Weapons", [3]="Trade Goods",
+    [4]="Armor", [5]="Trade Goods", [6]="Ammo", [7]="Trade Goods",
+    [8]="Trade Goods", [9]="Recipes", [11]="Containers", [12]="Quest Items",
+    [13]="Miscellaneous", [14]="Miscellaneous", [15]="Miscellaneous",
+    [16]="Miscellaneous",
+}
+
+function M.CategoryForClass(classID)
+    return classCategories[classID]
+end
+
+function M.Category(item)
+    -- Old snapshots only contained trade goods, so preserve their history.
+    return item and item.category or "Trade Goods"
+end
+
+function M.IsCategory(category)
+    for _, value in ipairs(M.CATEGORIES) do
+        if value == category then return true end
+    end
+    return false
+end
+
+function M.IsEquipment(category)
+    return category == "Weapons" or category == "Armor"
+end
+
+-- Only aggregate gear with an available, unmodified item link. A random
+-- suffix, enchant, socket or unfamiliar non-zero modifier could materially
+-- change value. Never merge those items into the plain item-ID price book.
+function M.EquipmentLinkState(link, id)
+    if type(link) ~= "string" then return "unknown" end
+    local payload = link:match("|Hitem:([^|]+)|h") or link:match("^item:(.+)$")
+    if not payload then return "unknown" end
+    local fields = {}
+    for field in (payload .. ":"):gmatch("(.-):") do fields[#fields + 1] = field end
+    if tonumber(fields[1]) ~= id or #fields < 7 then return "unknown" end
+    for i = 2, #fields do
+        -- Unique instance ID and link level/spec are not price modifiers.
+        if i ~= 8 and i ~= 9 and i ~= 10
+            and fields[i] ~= "" and tonumber(fields[i]) ~= 0 then return "variant" end
+    end
+    -- A bare item ID doesn't confirm that the modifiers were supplied.
+    return "plain"
+end
+
+function M.IsPlainEquipmentLink(link, id)
+    return M.EquipmentLinkState(link, id) == "plain"
+end
+
 function M.HasName(name, id)
     return type(name) == "string" and name:match("%S") ~= nil
         and name ~= ("Item " .. id) and name ~= ("Item #" .. id)
@@ -82,18 +137,20 @@ function M.MarketIdentity(region, ruleset, faction)
     return key, regionLabel .. " / " .. ruleset .. " / " .. faction, hasRegion
 end
 
-function M.Add(book, id, name, count, buyout, icon)
+function M.Add(book, id, name, count, buyout, icon, category, quality)
     if type(id) ~= "number" or type(count) ~= "number" or count < 1
         or type(buyout) ~= "number" or buyout <= 0 then return end
     local price = math.ceil(buyout / count)
     local item = book[id]
     if not item then
-        item = { name = M.DisplayName(name, id), icon = icon, levels = {} }
+        item = { name = M.DisplayName(name, id), icon = icon,
+            category = category or "Trade Goods", quality = quality, levels = {} }
         book[id] = item
     elseif not M.HasName(item.name, id) and M.HasName(name, id) then
         item.name = name
     end
     if not item.icon and icon then item.icon = icon end
+    if item.quality == nil and quality ~= nil then item.quality = quality end
     item.levels[price] = (item.levels[price] or 0) + count
 end
 
@@ -140,7 +197,7 @@ function M.NewMarket()
     return { history = {}, latest = nil, scans = 0 }
 end
 
-function M.Record(market, book, now)
+function M.Record(market, book, now, scope)
     local old = market.latest
     if old and now <= old.at then return false end
     local dt = old and (now - old.at) or 0
@@ -155,7 +212,9 @@ function M.Record(market, book, now)
         market.history[id] = history
         local low = M.Prices(current)[1]
         local row = { at = now, low = low }
-        if validInterval and previous then
+        -- Gear with unavailable links can disappear from the observed book
+        -- without selling. Do not extrapolate gear activity from that data.
+        if validInterval and previous and not M.IsEquipment(M.Category(previous)) then
             row.removed = M.Removed(previous, current)
             row.seconds = dt
         end
@@ -167,7 +226,7 @@ function M.Record(market, book, now)
         end
         if #history == 0 then market.history[id] = nil end
     end
-    market.latest = { at = now, book = book }
+    market.latest = { at = now, book = book, scope = scope or "trade" }
     market.scans = (market.scans or 0) + 1
     return true
 end
@@ -209,7 +268,9 @@ function M.Find(market, settings, money)
     local fee = M.AH_FEE_PCT
     local cap = math.min(settings.maxSpend or 100000, money or math.huge)
     for id, item in pairs(latest.book) do
-        local prices = M.Prices(item)
+        local category = M.Category(item)
+        local selected = settings.category or "All items"
+        local prices = (selected == "All items" or selected == category) and M.Prices(item) or {}
         if #prices >= 2 then
             local low, nextPrice = prices[1], prices[2]
             local qty = item.levels[low]
@@ -231,7 +292,8 @@ function M.Find(market, settings, money)
                 and roi >= (settings.minROI or 20) then
                 local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
                 results[#results + 1] = {
-                    id = id, name = M.DisplayName(item.name, id), icon = item.icon, units = qty, buy = low,
+                    id = id, name = M.DisplayName(item.name, id), icon = item.icon,
+                    category = category, quality = item.quality, units = qty, buy = low,
                     nextPrice = nextPrice, sell = target, cost = cost, net = net,
                     roi = roi, ref = ref, samples = samples, historyBased = not not historyBased,
                     support = support,
@@ -247,6 +309,26 @@ function M.Find(market, settings, money)
             return a.roi > b.roi
         end
         return a.net > b.net
+    end)
+    return results
+end
+
+M.SORT_KEYS = { name=true, units=true, cost=true, sell=true, net=true, roi=true, daily=true }
+
+-- Sort nil activity after measured activity in either direction.
+function M.Sort(results, key, ascending)
+    if not M.SORT_KEYS[key] then key = "net" end
+    table.sort(results, function(a, b)
+        local av, bv = a[key], b[key]
+        if key == "name" then av, bv = av:lower(), bv:lower() end
+        if av == bv then
+            if a.net ~= b.net then return a.net > b.net end
+            return a.id < b.id
+        end
+        if av == nil then return false end
+        if bv == nil then return true end
+        if ascending then return av < bv end
+        return av > bv
     end)
     return results
 end

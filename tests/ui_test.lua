@@ -1,0 +1,153 @@
+-- Lightweight mock of frames. This exercises the wiring, not in-game rendering.
+local unpack = unpack or table.unpack
+local Frame = {}
+Frame.__index = Frame
+local function new(kind, name, parent)
+    local f = setmetatable({kind=kind,name=name,children={},scripts={},shown=true,enabled=true,w=100,h=100,scale=1}, Frame)
+    f:SetParent(parent)
+    if name then _G[name]=f end
+    return f
+end
+function Frame:SetParent(p)
+    if self.parent == p then return end
+    if self.parent then
+        for i,v in ipairs(self.parent.children) do
+            if v==self then table.remove(self.parent.children,i); break end
+        end
+    end
+    self.parent=p
+    if p then table.insert(p.children,self) end
+end
+function Frame:GetParent() return self.parent end
+function Frame:GetChildren() return unpack(self.children) end
+function Frame:GetName() return self.name end
+function Frame:IsObjectType(k) return self.kind==k end
+function Frame:SetSize(w,h) self.w,self.h=w,h end
+function Frame:SetWidth(w) self.w=w end
+function Frame:SetHeight(h) self.h=h end
+function Frame:GetWidth() return self.w end
+function Frame:GetHeight() return self.h end
+function Frame:GetEffectiveScale() return self.scale end
+function Frame:GetLeft() return self.left end
+function Frame:GetRight() return self.right end
+function Frame:GetBottom() return self.bottom end
+function Frame:SetFrameLevel(n) self.level=n end
+function Frame:GetFrameLevel() return self.level or 1 end
+function Frame:SetPoint(...) self.point={...} end
+function Frame:ClearAllPoints() self.point=nil end
+function Frame:SetScript(name,func) self.scripts[name]=func end
+function Frame:HookScript(name,func)
+    local prev=self.scripts[name]
+    self.scripts[name]=function(...) if prev then prev(...) end; func(...) end
+end
+function Frame:Run(name,...) local s=self.scripts[name]; if s then s(self,...) end end
+function Frame:Show() if not self.shown then self.shown=true; self:Run("OnShow") end end
+function Frame:Hide() if self.shown then self.shown=false; self:Run("OnHide") end end
+function Frame:IsShown() return self.shown end
+function Frame:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+function Frame:Enable() if not self.enabled then self.enabled=true; self:Run("OnEnable") end end
+function Frame:Disable() if self.enabled then self.enabled=false; self:Run("OnDisable") end end
+function Frame:IsEnabled() return self.enabled end
+function Frame:SetText(s) self.value=s end
+function Frame:GetText() return self.value end
+function Frame:SetTexture(t) self.texture=t end
+function Frame:CreateFontString() return new("FontString",nil,self) end
+function Frame:CreateTexture() return new("Texture",nil,self) end
+for _,method in ipairs({
+    "SetBackdrop","SetBackdropColor","SetBackdropBorderColor","SetJustifyH","SetWordWrap","SetFont",
+    "SetTextColor","SetAllPoints","SetFontObject","SetTextInsets","SetAutoFocus","SetMaxLetters",
+    "ClearFocus","SetFrameStrata","SetClampedToScreen","SetMovable","EnableMouse","RegisterForDrag",
+    "StartMoving","StopMovingOrSizing","SetColorTexture","SetTexCoord","RegisterEvent","SetNormalTexture",
+    "SetHighlightTexture","SetShadowOffset","RegisterForClicks",
+}) do Frame[method]=function() end end
+UIParent=new("Frame","UIParent")
+function CreateFrame(kind,name,parent) return new(kind,name,parent or UIParent) end
+GameTooltip=new("Frame","GameTooltip")
+for _,method in ipairs({"SetOwner","AddLine"}) do GameTooltip[method]=function() end end
+UISpecialFrames={}
+function time() return 100000 end
+function GetTime() return 200 end
+function GetMoney() return 1000000 end
+
+local FF={}
+assert(loadfile("ForeverFlip/Market.lua"))("ForeverFlip",FF)
+local M=FF.Market
+FF.settings={maxSpend=100000,minProfit=0,minROI=5,category="All items",sortKey="net"}
+FF.character={ruleset="Normal"}
+FF.market=M.NewMarket()
+FF.marketKey="EU / Normal / Horde"
+FF.db={minimap={}}
+function FF:Print(s) self.message=s end
+function FF:ToggleWindow(fromAH) self.fromAH=fromAH end
+function FF:GetScanCooldown() return self.cooldown or 0 end
+local book={}
+M.Add(book,1,"Copper Ore",10,1000,123,"Trade Goods",1)
+M.Add(book,1,"Copper Ore",30,6000,123,"Trade Goods",1)
+M.Add(book,2,"Healing Potion",10,1000,456,"Consumables",1)
+M.Add(book,2,"Healing Potion",30,6000,456,"Consumables",1)
+M.Record(FF.market,book,time(),"all")
+assert(loadfile("ForeverFlip/UI.lua"))("ForeverFlip",FF)
+local U=FF.UI
+U:Show()
+assert(U.frame:IsShown() and #U.results==2)
+assert(U.countMetric:GetText()=="2")
+assert(U.rows[1].itemName:GetText()~="" and U.rows[1].icon.texture)
+U.categoryButton:Run("OnClick")
+assert(U.categoryMenu:IsShown())
+U.categoryButtons.Consumables:Run("OnClick")
+assert(not U.categoryMenu:IsShown() and #U.results==1 and U.results[1].id==2)
+U.rows[1]:Run("OnClick")
+assert(FF.message:find("Healing Potion",1,true))
+U.categoryButtons["All items"]:Run("OnClick")
+U:SortBy("name")
+assert(U.results[1].id==1)
+U:SortBy("name")
+assert(U.results[1].id==2)
+U.budget:SetText("1g 25s")
+U.profit:SetText("10s")
+assert(U:Apply() and FF.settings.maxSpend==12500 and FF.settings.minProfit==1000)
+FF.cooldown=585
+U:UpdateScanButton()
+assert(U.scanButton:GetText()=="Scan in 9:45" and not U.scanButton:IsEnabled())
+U.frame:Hide()
+assert(not U.categoryMenu:IsShown())
+print("UI mock tests passed")
+
+AuctionHouseFrame=CreateFrame("Frame","AuctionHouseFrame",UIParent)
+AuctionHouseFrame.right=800
+AuctionHouseFrame.bottom=100
+AuctionHouseFrame.w=800
+AuctionHouseFrame.scale=0.8
+local mc=CreateFrame("Button",nil,AuctionHouseFrame)
+mc:SetText("Mastercraft")
+mc.left=700
+mc.bottom=108
+mc.h=22
+mc.scale=0.8
+Minimap=CreateFrame("Frame","Minimap",UIParent)
+assert(loadfile("ForeverFlip/Launchers.lua"))("ForeverFlip",FF)
+local L=FF.Launchers
+L:RefreshAuction()
+assert(L.auctionButton:GetParent()==AuctionHouseFrame)
+assert(L.auctionButton.point[1]=="BOTTOMRIGHT" and L.auctionButton.point[5]>0)
+L.auctionButton:Run("OnClick")
+assert(FF.fromAH==true)
+mc.bottom=75
+L:RefreshAuction()
+assert(L.auctionButton.point[1]=="TOPRIGHT")
+AuctionHouseFrame:Hide()
+L:RefreshAuction()
+assert(not L.auctionButton:IsShown())
+L:RefreshMinimap()
+local b=L.minimapButton
+assert(b:GetParent()==Minimap and b:IsShown())
+local collector=CreateFrame("Frame","OneForAllMinimapCollectorBar",UIParent)
+collector:Hide()
+b:SetParent(collector)
+b:Hide()
+L:RefreshMinimap()
+assert(not b:IsShown())
+collector:Show()
+L:RefreshMinimap()
+assert(b:IsVisible() and b:GetParent()==collector)
+print("Launcher mock tests passed")

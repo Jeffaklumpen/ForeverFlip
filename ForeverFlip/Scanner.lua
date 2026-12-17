@@ -27,7 +27,10 @@ local function initialize()
     end
     -- The fee is now fixed for the faction auction house; max spend is the only quantity limit.
     db.settings.maxUnits, db.settings.feePct = nil, nil
-    db.schema = 3
+    if not M.IsCategory(db.settings.category) then db.settings.category = "All items" end
+    if not M.SORT_KEYS[db.settings.sortKey] then db.settings.sortKey = "net" end
+    if type(db.settings.sortAscending) ~= "boolean" then db.settings.sortAscending = false end
+    db.schema = 4
     if type(ForeverFlipCharacterDB) ~= "table" then ForeverFlipCharacterDB = {} end
     local character = ForeverFlipCharacterDB
     if type(character.markets) ~= "table" then character.markets = {} end
@@ -101,17 +104,27 @@ local function finish()
         FF:Print("Incomplete scan. Existing history was preserved. Try again after the scan cooldown.")
         return
     end
-    if s.tradeRows == 0 then
-        stop("No trade goods were readable. Existing history was preserved.")
+    -- If even one gear listing for an item ID has no verifiable link, it may
+    -- be a plain listing. Omit that item ID to avoid inventing a price gap.
+    for id in pairs(s.unknownGear) do
+        if s.book[id] then
+            s.book[id] = nil
+            local excluded = s.gearRows[id] or 0
+            s.includedRows = s.includedRows - excluded
+            s.skippedGear = s.skippedGear + excluded
+        end
+    end
+    if not next(s.book) then
+        stop("No supported listings were readable. Existing history was preserved.")
         return
     end
-    if not M.Record(FF.market, s.book, time()) then
+    if not M.Record(FF.market, s.book, time(), "all") then
         stop("Duplicate or older snapshot ignored.")
         return
     end
     FF.db.lastSuccessfulScan = time()
-    local message = string.format("Scan #%d: %d listings, %d trade goods listings. Prices are a snapshot.",
-        FF.market.scans, s.num, s.tradeRows)
+    local message = string.format("Scan #%d: %d checked, %d included, %d unverified gear listings skipped.",
+        FF.market.scans, s.num, s.includedRows, s.skippedGear)
     stop(message)
     UI:Refresh(true)
     FF:Print(string.format("Scan complete: %d potential flips with current filters.", #(UI.results or M.Find(FF.market, FF.settings, GetMoney()))))
@@ -124,9 +137,8 @@ local function itemMetadata(s, id)
     if type(instant) ~= "function" then return nil end
     local _, _, _, _, icon, classID = instant(id)
     if classID == nil then return nil end
-    local meta = { classID = classID, icon = icon }
-    local tradeGoods = Enum and Enum.ItemClass and Enum.ItemClass.Tradegoods or 7
-    if classID == tradeGoods and C_Item and C_Item.GetItemNameByID then
+    local meta = { classID = classID, icon = icon, category = M.CategoryForClass(classID) }
+    if meta.category and C_Item and C_Item.GetItemNameByID then
         meta.name = C_Item.GetItemNameByID(id)
     end
     s.itemMetadata[id] = meta
@@ -135,19 +147,34 @@ end
 
 -- Returns false only if the listing data is incomplete. Bid-only listings are irrelevant.
 local function addRow(s, index)
-    local name, _, count, _, _, _, _, _, _, buyout,
+    local name, _, count, quality, _, _, _, _, _, buyout,
         _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
     if type(buyout) ~= "number" then return false end
     if buyout <= 0 then return true end
     if type(itemID) ~= "number" or itemID < 1 then return false end
     local meta = itemMetadata(s, itemID)
     if not meta then return false end
-    local tradeGoods = Enum and Enum.ItemClass and Enum.ItemClass.Tradegoods or 7
-    if meta.classID ~= tradeGoods then return true end
+    if not meta.category then return true end
     if type(count) ~= "number" or count < 1 then return false end
+    if M.IsEquipment(meta.category) then
+        local link
+        if type(C_AuctionHouse.GetReplicateItemLink) == "function" then
+            local ok, value = pcall(C_AuctionHouse.GetReplicateItemLink, index)
+            if ok then link = value end
+        end
+        local state = M.EquipmentLinkState(link, itemID)
+        if state ~= "plain" then
+            -- Optional gear metadata is not guaranteed by the full-scan API.
+            -- Exclude unverifiable variants rather than discarding good data.
+            s.skippedGear = s.skippedGear + 1
+            if state == "unknown" then s.unknownGear[itemID] = true end
+            return true
+        end
+    end
     if not M.HasName(name, itemID) then name = meta.name end
-    M.Add(s.book, itemID, name, count, buyout, meta.icon)
-    s.tradeRows = s.tradeRows + 1
+    M.Add(s.book, itemID, name, count, buyout, meta.icon, meta.category, quality)
+    if M.IsEquipment(meta.category) then s.gearRows[itemID] = (s.gearRows[itemID] or 0) + 1 end
+    s.includedRows = s.includedRows + 1
     return true
 end
 
@@ -215,7 +242,8 @@ function FF:StartScan()
         return
     end
     lastAttempt = now
-    scan = { phase = "waiting", started = GetTime(), book = {}, retry = {}, tradeRows = 0 }
+    scan = { phase = "waiting", started = GetTime(), book = {}, retry = {},
+        includedRows = 0, skippedGear = 0, unknownGear = {}, gearRows = {} }
     UI.scanButton:Disable()
     self:SetStatus("Requesting auction data (full scan)...")
     local ok, err = pcall(C_AuctionHouse.ReplicateItems)
