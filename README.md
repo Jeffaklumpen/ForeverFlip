@@ -2,12 +2,12 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.7.3-alpha — risk-first Score replaces Sold/day in Discover; highest score first by default, with no separate ranking button.** All purchases require native WoW confirmation. No background or unattended purchases, auto-posting or auto-cancelling.
+**Version 0.7.4-alpha — a simpler, grouped My Flips overview with listing prices, actual profit, expected remaining profit and a two-field sale form.** All purchases require native WoW confirmation. No background or unattended purchases, auto-posting or auto-cancelling.
 
 
 ## My Flips
 
-- Purchases of the same item are combined into one summary row; individual purchase lots retain their exact recorded cost and can be selected in the details panel.
+- Click an item to see all its purchases together: number bought/listed/sold, total spent, average buy price, listing price, actual profit earned and estimated profit if all remaining units sell. The estimate uses the actual listed buyouts minus the AH fee and remaining purchase cost; it is hidden for missing purchase costs or partially listed stock. **Record sale** opens a simple quantity and received-gold form; the player confirms actual proceeds, and the ledger allocates them across matching purchase lots, prioritizing server-confirmed sold auctions. The form refuses active listings that cannot be matched to a sale. Use sale mail to fill a unique matching invoice, or enter the real amount manually. **More options** contains the individual auction/purchase linking, lost fees and other advanced corrections. Existing data are preserved.
 - Open the native Auctions tab or use **Refresh listings** to load the actual owned auctions. **Listed** shows the active quantity and **Listed each** shows buyout price per unit (a range if prices differ). The snapshot time is displayed. The listings may include stock of the same item acquired outside ForeverFlip.
 - Native buyout and commodity confirmation hooks observe purchases of items already being flipped, even after the ForeverFlip buy review closes. A purchase is added only when matching server confirmation arrives; item buyout IDs are deduplicated. No protected buy call is made.
 - Missing old purchases cannot be reconstructed from current listings. If more units are listed than the recorded remaining purchases, click the item and **Add missing items**, then enter the actual total paid for the extra units. No cost is invented. Owned auction IDs are linked to matching recorded lots oldest-first when quantities fit; auctions that span purchase lots remain visible in the summary but cannot be auto-linked to a single lot. Mail proceeds still require confirmation before they affect realized profit.

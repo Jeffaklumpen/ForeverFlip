@@ -68,4 +68,34 @@ local book={}
 M.Add(book,1,"Copper",1,100); M.Add(book,1,"Copper",10,1500)
 local market=M.NewMarket(); M.Record(market,book,time(),"all")
 assert(#M.Find(market,{maxSpend=1000,minProfit=1,minROI=99999},1000)==1)
+-- Screenshot: six Rabbit Crates bought at 1g each, listed at 1g79s.
+FF.character={}
+local rabbit={id=555,name="Rabbit Crate (Snowshoe)",category="Miscellaneous"}
+owned={}
+C_AuctionHouse.HasFullOwnedAuctionResults=function() return true end
+for i=1,6 do
+    L:ConfirmedPurchase(rabbit,1,10000,"item",300+i)
+    owned[i]={auctionID=400+i,itemKey={itemID=rabbit.id},quantity=1,status=0,buyoutAmount=17900}
+end
+L:SyncOwned(true); g=L:Groups()[1]
+assert(g.qty==6 and g.cost==60000 and g.owned.qty==6 and g.sold==0 and g.profit==0)
+assert(g.expectedListedProfit==42030)
+-- Actual proceeds may be recorded only for items no longer listed or with a
+-- recorded server sale, and the total is split exactly across purchase lots.
+assert(not L:RecordGroupSale(rabbit.id,1,17005))
+assert(L:AuctionStatus(401,"Sold - record proceeds") and L:AuctionStatus(402,"Sold - record proceeds"))
+assert(L:RecordGroupSale(rabbit.id,2,34010))
+g=L:Groups()[1]
+assert(g.sold==2 and g.proceeds==34010 and g.profit==14010 and g.remaining==4)
+assert(g.owned.qty==4 and g.expectedListedProfit==28020)
+assert(not L:RecordGroupSale(rabbit.id,1,17005))
+-- A disappeared listing is not automatically a sale. The user can confirm
+-- the actual amount for it after a complete snapshot.
+owned={owned[4],owned[5],owned[6]}
+L:SyncOwned(true)
+g=L:Groups()[1]
+assert(g.sold==2 and g.notListed==1 and g.expectedListedProfit==nil)
+assert(L:RecordGroupSale(rabbit.id,1,17005))
+g=L:Groups()[1]
+assert(g.sold==3 and g.profit==21015 and g.expectedListedProfit==21015)
 print("Five native purchases, deduplication, accurate listing prices, legacy purchase recovery and removal of return filter passed")

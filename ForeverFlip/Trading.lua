@@ -295,7 +295,7 @@ function L:SyncOwned(authoritative)
 end
 function L:OwnedSummary(itemID)
     local d=self:DB(); local snap=d and d.owned
-    local s={qty=0,count=0,known=snap~=nil,at=snap and snap.at}
+    local s={qty=0,count=0,known=snap~=nil,at=snap and snap.at,gross=0,netEstimate=0}
     for _,r in ipairs(snap and snap.rows or {}) do
         if r.itemID==itemID then
             s.qty=s.qty+r.qty; s.count=s.count+1
@@ -303,6 +303,8 @@ function L:OwnedSummary(itemID)
                 -- OwnedAuctionInfo buyout is the buyout for the actual auction.
                 local unit=r.buyout/r.qty
                 s.min=math.min(s.min or unit,unit); s.max=math.max(s.max or unit,unit)
+                s.gross=s.gross+r.buyout
+                s.netEstimate=s.netEstimate+math.max(0,r.buyout-math.ceil(unit*M.AH_FEE_PCT/100)*r.qty)
             else s.noPrice=true end
         end
     end
@@ -313,17 +315,24 @@ function L:Groups()
     for _,p in ipairs(d and d.lots or {}) do
         local g=byID[p.itemID]
         if not g then
-            g={itemID=p.itemID,name=p.name,icon=p.icon,at=p.at,lots={},qty=0,cost=0,sold=0,proceeds=0,profit=0,remaining=0}
+            g={itemID=p.itemID,name=p.name,icon=p.icon,at=p.at,lots={},qty=0,cost=0,sold=0,proceeds=0,profit=0,remaining=0,remainingCost=0}
             byID[p.itemID]=g; list[#list+1]=g
         end
         g.lots[#g.lots+1]=p
         g.qty=g.qty+p.qty; g.cost=g.cost+p.cost; g.sold=g.sold+(p.soldQty or 0)
         g.proceeds=g.proceeds+(p.proceeds or 0); g.profit=g.profit+self:Realized(p)
         g.remaining=g.remaining+self:Remaining(p)
+        g.remainingCost=g.remainingCost+p.cost-math.floor(p.cost*(p.soldQty or 0)/p.qty)
     end
     for _,g in ipairs(list) do
         g.owned=self:OwnedSummary(g.itemID)
         g.missing=math.max(0,g.owned.qty-g.remaining)
+        g.notListed=g.owned.known and math.max(0,g.remaining-g.owned.qty) or nil
+        -- Only estimate all outstanding stock when every tracked remaining
+        -- item is listed and all buyout prices are known. Not actual earnings.
+        if g.remaining>0 and g.owned.known and g.owned.qty==g.remaining and not g.owned.noPrice then
+            g.expectedListedProfit=g.owned.netEstimate-g.remainingCost
+        end
         g.status=g.missing>0 and (g.missing.." not tracked") or (g.owned.qty>0 and "Listed" or
             (g.remaining==0 and "Sold" or (g.owned.known and "In stock" or "Not checked")))
         if g.missing==0 then
@@ -342,6 +351,82 @@ function L:Groups()
         end
     end
     return list
+end
+function L:GroupByID(itemID)
+    for _,g in ipairs(self:Groups()) do if g.itemID==itemID then return g end end
+end
+
+-- The simple sale form works on an item, not an individual purchase lot.
+-- Confirmed auction sales get first priority; absent listings and unlisted
+-- inventory may be used only after the player confirms actual sale proceeds.
+-- Never treat a missing listing as a sale by itself.
+function L:GroupSalePlan(itemID,qty)
+    local g=self:GroupByID(itemID)
+    if not g or not positive(qty) or qty>g.remaining then return nil,"Check the number sold." end
+    if g.missing>0 then return nil,"Record the missing purchases first." end
+    local d=self:DB()
+    local snapshot=d and d.owned
+    local live={}
+    for _,r in ipairs(snapshot and snapshot.rows or {}) do live[r.id]=true end
+    local plan,remaining={},qty
+    local used={}
+    local function take(p,a,n)
+        local capacity=self:Remaining(p)-(used[p] or 0)
+        n=math.min(remaining,n,capacity)
+        if n>0 then
+            plan[#plan+1]={p=p,auction=a,qty=n}
+            remaining=remaining-n
+            used[p]=(used[p] or 0)+n
+        end
+    end
+    -- Server-confirmed sold auctions first, even if a cached owned snapshot
+    -- has not caught up yet. Other matches require a refreshed owned list.
+    for i=#g.lots,1,-1 do
+        local p=g.lots[i]
+        for _,a in ipairs(p.auctions or {}) do
+            if a.status=="Sold - record proceeds" then take(p,a,a.qty) end
+        end
+    end
+    if remaining>0 then
+        local confirmed=qty-remaining
+        local notListed=snapshot and math.max(0,g.remaining-g.owned.qty) or 0
+        if not snapshot or qty>math.max(confirmed,notListed) then
+            return nil,"Refresh your auctions first. The sale cannot be matched to items no longer listed."
+        end
+        for i=#g.lots,1,-1 do
+            local p=g.lots[i]
+            for _,a in ipairs(p.auctions or {}) do
+                if (a.status=="Listed" or a.status=="Unknown - verify") and not live[a.id] and snapshot.at>=(a.at or 0) then take(p,a,a.qty) end
+            end
+        end
+        for i=#g.lots,1,-1 do
+            local p=g.lots[i]
+            -- Unlinked stock is eligible only because the player explicitly
+            -- confirms a real sale; the overall owned quantity remains a cap.
+            take(p,nil,self:AvailableToLink(p))
+        end
+    end
+    if remaining>0 then return nil,"Could not match these units. Check the listing details in More options." end
+    return plan
+end
+function L:RecordGroupSale(itemID,qty,net)
+    if not positive(qty) or not positive(net) then return false,"Enter the actual number sold and sale income." end
+    local plan,message=self:GroupSalePlan(itemID,qty)
+    if not plan then return false,message end
+    local recorded,paid=0,0
+    for _,part in ipairs(plan) do
+        recorded=recorded+part.qty
+        -- Allocate copper exactly once, including rounding remainders.
+        local cumulative=math.floor(net*recorded/qty)
+        local amount=cumulative-paid
+        paid=cumulative
+        if part.auction then
+            assert(self:ReconcileAuction(part.p,part.auction.id,amount,0,part.qty))
+        else
+            assert(self:RecordSale(part.p,part.qty,amount,0))
+        end
+    end
+    return true
 end
 function L:Candidates(p)
     local result={}

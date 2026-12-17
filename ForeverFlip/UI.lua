@@ -562,7 +562,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.3-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.4-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -978,8 +978,8 @@ function UI:BuildLedger(parent)
     self.ledgerPanel=pane
     self.ledgerStats={
         metric(pane,12,-12,316,"Items remaining","0",C.text,"Tag"),
-        metric(pane,340,-12,316,"Recorded cost remaining","0s",C.goldBright,"Gold"),
-        metric(pane,668,-12,316,"Realized profit","0s",C.green,"Profit"),
+        metric(pane,340,-12,316,"Gold tied up","0s",C.goldBright,"Gold"),
+        metric(pane,668,-12,316,"Profit earned","0s",C.green,"Profit"),
         metric(pane,996,-12,322,"Items sold","0",C.text,"Tag"),
     }
     text(pane,"My Flips",18,-115,400,23,C.goldBright,"LEFT",true)
@@ -994,7 +994,7 @@ function UI:BuildLedger(parent)
     end)
     local h=panel(pane,12,-151,1306,42,C.surface,nil,"Card")
     local cols={{"Item",14,280},{"Bought",300,75},{"Total cost",378,120},{"Sold",501,65},
-        {"Listed",570,72},{"Listed each",646,169},{"Net proceeds",820,145},{"Profit",969,124},{"Status",1100,190}}
+        {"Listed",570,72},{"Listed each",646,169},{"Sale income",820,145},{"Profit earned",969,124},{"Status",1100,190}}
     for _,col in ipairs(cols) do text(h,col[1],col[2],-10,col[3],16,C.muted) end
     self.ledgerRows={}
     for i=1,7 do
@@ -1018,7 +1018,7 @@ function UI:BuildLedger(parent)
     self.ledgerPageLabel=text(pane,"",1080,-589,100,14,C.muted,"CENTER")
     button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
     button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
-    text(pane,"Click an item to see individual purchases or record missing purchases and sales.",18,-589,910,14,C.muted)
+    text(pane,"Click an item to see its complete flip overview.",18,-589,910,14,C.muted)
     self:BuildLedgerDetail(parent)
     pane:Hide()
 end
@@ -1056,7 +1056,7 @@ function UI:RefreshLedger()
             row.lot,row.pending,row.group=p,e.pending,g
             row.name:SetText(p.name or ("Item #"..p.itemID))
             row.icon:SetTexture(p.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-            row.date:SetText(g and (#g.lots.." purchase"..(#g.lots==1 and "" or "s")) or "Unconfirmed")
+            row.date:SetText(g and (date and ("Last buy: "..date("%d %b %H:%M",g.at)) or "") or "Unconfirmed")
             row.values[2]:SetText(tostring(g and g.qty or p.qty))
             row.values[3]:SetText(money(g and g.cost or p.cost))
             row.values[3]:SetTextColor(unpack(g and g.missing>0 and C.warning or C.text))
@@ -1086,10 +1086,38 @@ function UI:BuildLedgerDetail(parent)
     self.ledgerDetail=p
     p:SetFrameLevel(parent:GetFrameLevel()+45); p:EnableMouse(true)
     self.ledgerDetailName=text(p,"",15,-13,415,19,C.goldBright,"LEFT",true)
-    button(p,"X",438,-9,31,31,function() p:Hide() end)
-    self.ledgerDetailInfo=text(p,"",15,-45,447,14,C.muted)
-    self.ledgerDetailMessage=text(p,"",15,-71,447,13,C.text)
+    self.ledgerDetailName:SetWordWrap(true); self.ledgerDetailName:SetHeight(41)
+    button(p,"X",448,-9,31,31,function() p:Hide() end)
+    self.ledgerDetailInfo=text(p,"",15,-57,447,14,C.muted)
+    self.ledgerDetailMessage=text(p,"",15,-77,447,13,C.text)
     self.ledgerDetailMessage:SetWordWrap(true); self.ledgerDetailMessage:SetHeight(52)
+    local overview=CreateFrame("Frame",nil,p); overview:SetPoint("TOPLEFT",p,"TOPLEFT",0,0); overview:SetSize(495,475)
+    self.ledgerOverview=overview
+    local function countCard(label,x)
+        local card=panel(overview,x,-91,145,65,C.surface,nil,"Card")
+        text(card,label,12,-9,121,13,C.muted,"CENTER")
+        return text(card,"-",12,-28,121,23,C.goldBright,"CENTER",true)
+    end
+    self.ledgerOverviewBought=countCard("Bought",15)
+    self.ledgerOverviewListed=countCard("Listed",175)
+    self.ledgerOverviewSold=countCard("Sold",335)
+    self.ledgerOverviewCost=tooltipValue(overview,"Total spent", -172)
+    self.ledgerOverviewBuy=tooltipValue(overview,"Average buy price", -197)
+    self.ledgerOverviewPrice=tooltipValue(overview,"Listed price each", -222)
+    self.ledgerOverviewEarned=tooltipValue(overview,"Profit earned", -247,C.green)
+    local expected=panel(overview,15,-280,465,78,C.surface,C.gold,"Card")
+    text(expected,"Estimated profit if all sell",15,-10,435,14,C.muted)
+    self.ledgerOverviewExpected=text(expected,"-",15,-33,225,25,C.green,"LEFT",true)
+    self.ledgerOverviewHint=text(expected,"",240,-31,208,13,C.muted)
+    self.ledgerOverviewHint:SetWordWrap(true); self.ledgerOverviewHint:SetHeight(38)
+    self.ledgerOverviewSale=button(overview,"Record sale",15,-376,222,39,function() UI:ShowGroupSale() end,true)
+    self.ledgerOverviewMore=button(overview,"More options",248,-376,232,39,function()
+        UI.ledgerAdvanced=true; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
+    end)
+    self.ledgerOverviewAdd=button(overview,"Add missing purchases",15,-424,465,36,function() UI:ShowAddPurchase() end,true)
+    self.ledgerOverviewAdd:Hide()
+    overview:Hide()
+
     self.ledgerDetailBody=CreateFrame("Frame",nil,p); self.ledgerDetailBody:SetAllPoints(p)
     local body=self.ledgerDetailBody
     text(body,"Linked auction",15,-127,255,16,C.goldBright)
@@ -1173,16 +1201,12 @@ function UI:BuildLedgerDetail(parent)
         if not group or #group.lots<2 then return end
         local idx=1
         for i,lot in ipairs(group.lots) do if lot==UI.ledgerSelected then idx=i; break end end
-        UI:OpenLedgerDetail(group.lots[idx%#group.lots+1],false)
+        UI:OpenLedgerDetail(group.lots[idx%#group.lots+1],false,true)
     end)
-    self.ledgerAddPurchase=button(body,"Add missing purchase",240,-445,225,34,function()
-        local group=UI:CurrentLedgerGroup()
-        if not group then return end
-        UI.addPurchaseQty:SetText(tostring(math.max(1,group.missing)))
-        UI.addPurchaseCost:SetText("")
-        UI.addPurchaseMessage:SetText("Enter what you actually paid for the extra items.")
-        UI.addPurchasePanel:Show()
-    end,true)
+    self.ledgerAddPurchase=button(body,"Add purchase",240,-445,225,34,function() UI:ShowAddPurchase() end,true)
+    self.ledgerBackToOverview=button(body,"Back to overview",15,-497,450,34,function()
+        UI.ledgerAdvanced=false; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
+    end)
     local add=panel(p,10,-100,475,315,C.root,C.gold,"Ornate")
     self.addPurchasePanel=add; add:SetFrameLevel(p:GetFrameLevel()+15); add:EnableMouse(true)
     text(add,"Add missing purchase",15,-15,400,20,C.goldBright)
@@ -1204,6 +1228,38 @@ function UI:BuildLedgerDetail(parent)
     end,true)
     button(add,"Cancel",250,-232,195,40,function() add:Hide() end)
     add:Hide()
+    local sale=panel(p,10,-92,475,333,C.root,C.gold,"Ornate")
+    self.groupSalePanel=sale; sale:SetFrameLevel(p:GetFrameLevel()+16); sale:EnableMouse(true)
+    text(sale,"Record a sale",15,-15,400,20,C.goldBright,"LEFT",true)
+    self.groupSaleQty=edit(sale,"Number sold",15,-83,130,"1",{"Only enter items that have actually sold."})
+    self.groupSaleIncome=edit(sale,"Gold received",160,-83,285,"",{"Actual total from the sale mail after AH fee, excluding returned deposits."})
+    self.groupSaleQty:SetScript("OnEnterPressed",function(e) e:ClearFocus() end)
+    self.groupSaleIncome:SetScript("OnEnterPressed",function(e) e:ClearFocus() end)
+    self.groupSaleMessage=text(sale,"",15,-130,440,14,C.muted)
+    self.groupSaleMessage:SetWordWrap(true); self.groupSaleMessage:SetHeight(65)
+    self.groupSaleMail=button(sale,"Use sale mail",15,-202,445,34,function()
+        local g=UI:CurrentLedgerGroup()
+        if not g then return end
+        local candidates=FF.Ledger:SaleInvoices({name=g.name,qty=g.remaining,soldQty=0})
+        if #candidates==1 then
+            UI.groupSaleQty:SetText(tostring(candidates[1].qty))
+            UI.groupSaleIncome:SetText(money(candidates[1].net))
+            UI.groupSaleMessage:SetText("Found one matching sale mail. Check the amount before saving.")
+        else
+            UI.groupSaleMessage:SetText(#candidates>1 and "Several matching mails. Enter the amount for the sale you want to record." or "Open your mailbox, or enter the received gold manually.")
+        end
+    end)
+    self.groupSaleSave=button(sale,"Save sale",15,-250,215,42,function()
+        local g=UI:CurrentLedgerGroup()
+        local n=tonumber(UI.groupSaleQty:GetText())
+        local income=M.ParseMoney(UI.groupSaleIncome:GetText(),"g")
+        local ok,why=false,"Select the item first."
+        if g then ok,why=FF.Ledger:RecordGroupSale(g.itemID,n,income) end
+        if ok then sale:Hide(); UI:RefreshLedger()
+        else UI.groupSaleMessage:SetText(why or "Check the amount and number sold.") end
+    end,true)
+    button(sale,"Cancel",245,-250,215,42,function() sale:Hide() end)
+    sale:Hide()
     self.pendingBody=CreateFrame("Frame",nil,p); self.pendingBody:SetAllPoints(p)
     text(self.pendingBody,"This request has no matching server confirmation.",15,-145,450,16,C.goldBright)
     text(self.pendingBody,"Check your inventory, mailbox and gold before resolving it.",15,-176,450,14,C.muted)
@@ -1223,36 +1279,108 @@ function UI:BuildLedgerDetail(parent)
 end
 function UI:CurrentLedgerGroup()
     local id=self.ledgerSelected and self.ledgerSelected.itemID
-    for _,g in ipairs(FF.Ledger:Groups()) do if g.itemID==id then return g end end
+    return id and FF.Ledger:GroupByID(id)
+end
+function UI:ShowAddPurchase()
+    local group=self:CurrentLedgerGroup()
+    if not group then return end
+    if self.groupSalePanel then self.groupSalePanel:Hide() end
+    self.addPurchaseQty:SetText(tostring(math.max(1,group.missing)))
+    self.addPurchaseCost:SetText("")
+    self.addPurchaseMessage:SetText("Enter what you actually paid for the extra items.")
+    self.addPurchasePanel:Show()
+end
+function UI:ShowGroupSale()
+    local group=self:CurrentLedgerGroup()
+    if not group or group.remaining<=0 then return end
+    if self.addPurchasePanel then self.addPurchasePanel:Hide() end
+    self.groupSaleQty:SetText("1"); self.groupSaleIncome:SetText("")
+    self.groupSaleMessage:SetText("Enter actual gold received, excluding any returned auction deposit. Only record items you know have sold.")
+    self.groupSalePanel:Show()
 end
 function UI:OpenLedgerGroup(group)
-    self:OpenLedgerDetail(group.lots[1],false)
+    self:OpenLedgerDetail(group.lots[1],false,false)
 end
-function UI:OpenLedgerDetail(p,pending)
+function UI:OpenLedgerDetail(p,pending,advanced)
     if self.addPurchasePanel then self.addPurchasePanel:Hide() end
+    if self.groupSalePanel then self.groupSalePanel:Hide() end
     self.ledgerSelected,self.ledgerSelectedPending=p,pending
+    self.ledgerAdvanced=advanced==true
     self.ledgerAuctionIndex,self.ledgerCandidateIndex=1,1
     self.ledgerDetailMessage:SetText("")
     self.ledgerQty:SetText("1"); self.ledgerProceeds:SetText("0s"); self.ledgerFees:SetText("0s")
     self.ledgerDetail:Show()
     self:RefreshLedgerDetail()
 end
+function UI:RefreshLedgerOverview(g)
+    if not g then return end
+    local known=g.owned.known
+    local status
+    if g.missing>0 then status=g.missing.." purchases missing from history"
+    elseif g.remaining==0 then status="All recorded items sold"
+    elseif not known then status="Open Auctions to check active listings"
+    elseif g.owned.qty==g.remaining then status="All remaining items listed"
+    else status=g.owned.qty.." listed  |  "..g.notListed.." not currently listed" end
+    if g.status=="Check sales" then status="Sale needs recording" end
+    self.ledgerDetailInfo:SetText(status)
+    self.ledgerDetailInfo:SetTextColor(unpack(g.missing>0 and C.warning or C.muted))
+    self.ledgerOverviewBought:SetText(tostring(g.qty))
+    self.ledgerOverviewListed:SetText(known and tostring(g.owned.qty) or "-")
+    self.ledgerOverviewSold:SetText(tostring(g.sold))
+    self.ledgerOverviewCost:SetText(money(g.cost))
+    local avg=g.cost/math.max(1,g.qty)
+    self.ledgerOverviewBuy:SetText((avg%1~=0 and "~" or "")..money(math.floor(avg)))
+    local price="-"
+    if g.owned.min then
+        price=money(math.floor(g.owned.min))
+        if g.owned.min~=g.owned.max then price=price.." - "..money(math.ceil(g.owned.max)) end
+        if g.owned.noPrice then price=price.."*" end
+    end
+    self.ledgerOverviewPrice:SetText(price)
+    self.ledgerOverviewEarned:SetText(signedMoney(g.profit))
+    self.ledgerOverviewEarned:SetTextColor(unpack(g.profit>=0 and C.green or C.warning))
+    self.ledgerOverviewExpected:SetText(g.expectedListedProfit~=nil and signedMoney(g.expectedListedProfit) or "-")
+    self.ledgerOverviewExpected:SetTextColor(unpack(g.expectedListedProfit and (g.expectedListedProfit>=0 and C.green or C.warning) or C.muted))
+    self.ledgerOverviewHint:SetText(g.expectedListedProfit~=nil and "AH fee included." or
+        (g.remaining==0 and "Nothing left to sell." or (g.missing>0 and "Missing purchase cost." or "Available when all remaining items are listed.")))
+    if g.missing>0 then
+        self.ledgerOverviewAdd:SetText("Add "..g.missing.." missing items")
+        self.ledgerOverviewAdd:Show()
+        self.ledgerDetail:SetHeight(475)
+    else
+        self.ledgerOverviewAdd:Hide()
+        self.ledgerDetail:SetHeight(439)
+    end
+    if g.remaining<=0 or g.missing>0 then self.ledgerOverviewSale:Disable() else self.ledgerOverviewSale:Enable() end
+end
 function UI:RefreshLedgerDetail()
     local p,l=self.ledgerSelected,FF.Ledger
     if not p or not l then return end
     self.ledgerDetailName:SetText(p.name or "")
-    self.ledgerDetailInfo:SetText(p.qty.." bought for "..money(p.cost)..(self.ledgerSelectedPending and "" or ("  |  "..l:Remaining(p).." remaining")))
     local group=self:CurrentLedgerGroup()
-    if group and not self.ledgerSelectedPending then
+    if self.ledgerSelectedPending then
+        self.ledgerDetail:SetHeight(385)
+        self.ledgerDetailInfo:SetText(p.qty.." bought for "..money(p.cost))
+        self.ledgerDetailInfo:SetTextColor(unpack(C.muted))
+        self.ledgerDetailMessage:Show()
+        self.pendingBody:Show(); self.ledgerDetailBody:Hide(); self.ledgerOverview:Hide(); return
+    end
+    self.pendingBody:Hide()
+    if not self.ledgerAdvanced then
+        self.ledgerDetailBody:Hide(); self.ledgerOverview:Show(); self.ledgerDetailMessage:Hide()
+        self:RefreshLedgerOverview(group)
+        return
+    end
+    self.ledgerDetail:SetHeight(553)
+    self.ledgerOverview:Hide(); self.ledgerDetailBody:Show(); self.ledgerDetailMessage:Show()
+    self.ledgerDetailInfo:SetText(p.qty.." bought for "..money(p.cost).."  |  "..l:Remaining(p).." remaining")
+    self.ledgerDetailInfo:SetTextColor(unpack(C.muted))
+    if group then
         local index=1; for i,lot in ipairs(group.lots) do if lot==p then index=i; break end end
         self.ledgerPrevLot:SetText("Purchase "..index.."/"..#group.lots.." - next")
         if #group.lots>1 then self.ledgerPrevLot:Enable() else self.ledgerPrevLot:Disable() end
         if group.missing>0 then self.ledgerAddPurchase:SetText("Add "..group.missing.." missing items") else self.ledgerAddPurchase:SetText("Add purchase") end
     end
-    if self.ledgerSelectedPending then
-        self.pendingBody:Show(); self.ledgerDetailBody:Hide(); return
-    end
-    self.pendingBody:Hide(); self.ledgerDetailBody:Show()
     local auctions=p.auctions or {}
     self.ledgerAuctionIndex=math.max(1,((self.ledgerAuctionIndex or 1)-1)%math.max(1,#auctions)+1)
     local a=auctions[self.ledgerAuctionIndex]
