@@ -237,11 +237,17 @@ end
 
 function L:Debug()
     refresh()
-    FF:Print("0.6.0-alpha | AH: " .. describe(getAuctionFrame()))
+    FF:Print("0.6.1-alpha | AH: " .. describe(getAuctionFrame()))
     FF:Print("AH button: " .. describe(self.auctionButton))
     FF:Print("Mastercraft anchor: " .. describe(self.anchorMastercraft))
     FF:Print("Minimap button: " .. describe(self.minimapButton))
     FF:Print("Market: " .. (FF.marketKey or FF.marketIssue or "not selected"))
+    FF:Print("Last status: "..tostring(FF.status or "-"))
+    if FF.Targeted then
+        local ok,missing=FF.Targeted:Supported()
+        FF:Print("Category search API: "..(ok and "available" or ("missing "..tostring(missing)))..
+            " | phase: "..(FF.Targeted.active and FF.Targeted.active.phase or "idle"))
+    end
     for name, err in pairs(self.errors) do FF:Print(name .. ": " .. err) end
 end
 

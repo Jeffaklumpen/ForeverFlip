@@ -34,7 +34,10 @@ function T.Plan(op,rows,settings,funds)
     if not op.historyBased and (sell>op.buy*2 or support<math.max(2,math.ceil(qty*0.25))) then
         return nil,"The live comparison price is too weak."
     end
-    local proceeds=(sell-math.ceil(sell*M.AH_FEE_PCT/100))*qty
+    local netEach=sell-math.ceil(sell*M.AH_FEE_PCT/100)
+    -- A profitable average must never hide an individually unprofitable unit.
+    if netEach<=op.buy then return nil,"The resale estimate no longer clears the maximum unit price." end
+    local proceeds=netEach*qty
     local net=proceeds-cost
     local roi=100*net/cost
     if net<=0 or net<(settings.minProfit or 1000) or roi<(settings.minROI or 20) then

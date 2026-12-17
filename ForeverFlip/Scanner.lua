@@ -228,16 +228,26 @@ function FF:StopScan()
 end
 
 function FF:StartScan(mode)
-    if self.Buy and self.Buy.active then self:Print("Close the purchase review before scanning."); return end
+    if self.Buy and self.Buy.active then
+        if self.Buy.active.phase=="native" then self:SetStatus("Close the native buy check before scanning."); self:Print(self.status); return end
+        self.Buy:Cancel()
+    end
     if self:IsScanning() then self:Print("A scan is already running."); return end
     if not selectMarket() then self:SetStatus(self.marketIssue); UI:Refresh(true); return end
     local auctionFrame = getAuctionFrame()
     if not ahOpen and not (auctionFrame and auctionFrame:IsShown()) then
         self:SetStatus("Open an auctioneer before scanning.")
+        self:Print(self.status)
         return
     end
     if mode == "targeted" then
-        return self.Targeted:Start(self.market,self.settings.categories,math.min(self.settings.maxSpend,GetMoney()))
+        if not self.Targeted then self:SetStatus("Category scanner did not load."); self:Print(self.status); return end
+        local ok,started=pcall(self.Targeted.Start,self.Targeted,self.market,self.settings.categories,math.min(self.settings.maxSpend,GetMoney()))
+        if not ok then
+            self.Targeted:Abort("Category scanner error: "..tostring(started))
+            return false
+        end
+        return started
     end
     if not C_AuctionHouse or type(C_AuctionHouse.ReplicateItems) ~= "function"
         or type(C_AuctionHouse.GetNumReplicateItems) ~= "function"

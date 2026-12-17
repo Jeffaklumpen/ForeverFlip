@@ -531,16 +531,16 @@ function UI:Build()
         row.activityHour=text(row,"",591,-30,79,11,C.muted)
         row.cells[5]:SetTextColor(unpack(C.green))
         row.cells[6]:SetTextColor(unpack(C.green))
-        local function open()
+        local function open(direct)
             local r=row.result
             if not r then return end
             UI:HideTradeTooltip()
-            if FF.Buy then UI:OpenReview(r) else FF:Print("Purchase review unavailable.") end
+            if FF.Buy then UI:OpenReview(r,direct) else FF:Print("Purchase review unavailable.") end
         end
-        row.reviewButton=button(row,"Review",681,-9,68,34,open)
+        row.reviewButton=button(row,"Buy",681,-9,68,34,function() open(true) end)
         row:SetScript("OnEnter",function(self) UI:ShowTradeTooltip(self) end)
         row:SetScript("OnLeave",function() UI:HideTradeTooltip() end)
-        row:SetScript("OnClick",open)
+        row:SetScript("OnClick",function() open(false) end)
         self.rows[i]=row
     end
     self.empty=text(tablePane,"",24,-140,713,16,C.muted,"CENTER")
@@ -553,7 +553,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.6.0-alpha",29,-810,260,14,C.muted)
+    text(f,"0.6.1-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -564,7 +564,7 @@ function UI:Build()
         if elapsed >= 1 then elapsed = 0; UI:UpdateScanButton() end
     end)
     f:SetScript("OnHide", function()
-        UI.settingsPanel:Hide(); UI:HideTradeTooltip(); UI:CloseReview(); if UI.ledgerDetail then UI.ledgerDetail:Hide() end
+        UI.settingsPanel:Hide(); UI:HideTradeTooltip(); if not UI.handoffHide then UI:CloseReview() end; if UI.ledgerDetail then UI.ledgerDetail:Hide() end
     end)
     f:Hide()
 end
@@ -599,7 +599,10 @@ function UI:UpdateScanButton()
         self.scanButton:Enable()
         self.fullButton:SetText("Full scan")
         self.fullButton:Disable()
-        self.scanLabel:SetText("Scanning...")
+        local t=FF.Targeted and FF.Targeted.active
+        if t and t.queue then self.scanLabel:SetText(string.format("Checking %d / %d items",t.checked+t.skipped,math.min(#t.queue,FF.Targeted.LIMIT)))
+        elseif t then self.scanLabel:SetText("Searching categories...")
+        else self.scanLabel:SetText("Scanning...") end
     else
         self.scanButton:SetText("Scan selected")
         if M.CategoryCount(FF.settings.categories)>0 then self.scanButton:Enable() else self.scanButton:Disable() end
@@ -742,6 +745,10 @@ function UI:Render()
 end
 
 function UI:Show()
+    if self.nativeGuard and self.nativeGuard:IsShown() then
+        self.nativeGuard:Hide()
+        if FF.Buy and FF.Buy.active then FF.Buy:Cancel() end
+    end
     self:Build()
     self:Refresh(true)
     self.frame:SetFrameLevel(150)
@@ -809,19 +816,19 @@ function UI:BuildReview(parent)
     end,true)
     self:RefreshReview()
 end
-function UI:OpenReview(op)
-    if FF.Buy.active and FF.Buy.active.phase=="pending" then
+function UI:OpenReview(op,direct)
+    if FF.Buy.active and FF.Buy.active.phase=="native" then
         op=FF.Buy.active.op
         self.reviewOp=op;self:RefreshReview();self:Render();return
     end
     self.reviewOp=op
-    FF.Buy:Start(op)
+    FF.Buy:Start(op,direct)
     self:RefreshReview()
     self:Render()
 end
 function UI:CloseReview()
     self.reviewOp=nil
-    if FF.Buy and FF.Buy.active and FF.Buy.active.phase~="pending" then FF.Buy:Cancel() end
+    if FF.Buy and FF.Buy.active and FF.Buy.active.phase~="native" then FF.Buy:Cancel() end
     if self.reviewPanel then self:RefreshReview() end
     if self.rows and self.page then self:Render() end
 end
@@ -836,7 +843,7 @@ function UI:RefreshReview()
         self.reviewIconFrame:Hide();self.reviewIcon:Hide()
         self.reviewQty:SetText("-");self.reviewCap:SetText("-");self.reviewCost:SetText("-")
         self.reviewSell:SetText("-");self.reviewNet:SetText("-")
-        self.reviewStatus:SetText("Choose Review on a flip to check live availability.")
+        self.reviewStatus:SetText("Click a row to review, or Buy to prepare the native purchase.")
         self.reviewStatus:SetTextColor(unpack(C.muted))
         self.reviewNote:SetText("")
         self.reviewAction:SetText("Check live prices");self.reviewAction:Disable()
@@ -847,7 +854,7 @@ function UI:RefreshReview()
     self.reviewMeta:SetText((op.category or "").."  |  "..(op.historyBased and "Price history" or "Early estimate"))
     self.reviewIcon:SetTexture(icon);self.reviewIconFrame:Show();self.reviewIcon:Show()
     self.reviewStatus:SetText(b.message or "")
-    self.reviewStatus:SetTextColor(unpack(s and (s.phase=="review" or s.phase=="quoted") and C.green or C.muted))
+    self.reviewStatus:SetTextColor(unpack(s and s.phase=="review" and C.green or C.muted))
     local p=s and s.plan
     local q=s and s.quote
     self.reviewQty:SetText(p and (p.qty.." units") or "-")
@@ -856,28 +863,79 @@ function UI:RefreshReview()
     self.reviewSell:SetText(p and money(p.sell) or "-")
     self.reviewNet:SetText(p and ("+"..money(q and p.proceeds-q.total or p.net)) or "-")
     if s and s.phase=="review" then
-        if s.kind=="commodity" then
-            self.reviewNote:SetText("Request a server quote. You will confirm its exact cost separately.")
-            self.reviewAction:SetText("Request price quote")
-        else
-            local stack=p.stacks[1]
-            self.reviewNote:SetText(stack and ("Next stack: "..stack.qty.." units for "..money(stack.total)..". One verified stack per click.") or "No stack available.")
-            self.reviewAction:SetText(stack and ("Buy "..stack.qty.." units") or "No stack")
-        end
-        self.reviewAction:Enable()
-    elseif s and s.phase=="quoted" then
-        self.reviewNote:SetText("Confirm the verified quantity and quoted total. Higher quotes are rejected.")
-        self.reviewAction:SetText("Confirm "..p.qty.." units")
+        local stack=s.kind=="item" and p.stacks[1]
+        local qty=stack and stack.qty or p.qty
+        self.reviewNote:SetText(stack and ("Next stack: "..stack.qty.." units for "..money(stack.total)..". Confirm in WoW.")
+            or "Opens WoW's buy panel and fills the verified quantity. You confirm there.")
+        self.reviewAction:SetText("Open AH - "..qty.." units")
         self.reviewAction:Enable()
     elseif s then
         self.reviewNote:SetText("Keep the Auction House open.")
         self.reviewAction:SetText("Waiting...")
         self.reviewAction:Disable()
     else
-        self.reviewNote:SetText("No purchase is sent until you click the buy confirmation.")
+        self.reviewNote:SetText("WoW requires its own purchase confirmation.")
         self.reviewAction:SetText("Check live prices again")
         self.reviewAction:Enable()
     end
+end
+
+-- An independent read-only companion beside the native AH window. It does
+-- not sit over the protected buy button or modify the native confirmation.
+function UI:BuildNativeGuard()
+    if self.nativeGuard then return end
+    local h=AuctionHouseFrame or AuctionFrame
+    if not h then return end
+    local p=CreateFrame("Frame","ForeverFlipNativeGuard",UIParent,"BackdropTemplate")
+    p:SetSize(330,226);p:SetPoint("TOPLEFT",h,"TOPRIGHT",8,0)
+    p:SetFrameStrata("DIALOG");p:SetFrameLevel(170);p:SetClampedToScreen(true)
+    p:EnableMouse(true);p:SetMovable(true);p:RegisterForDrag("LeftButton")
+    p:SetScript("OnDragStart",p.StartMoving);p:SetScript("OnDragStop",p.StopMovingOrSizing)
+    surface(p,C.surface,C.gold,"Ornate")
+    self.nativeGuard=p
+    text(p,"ForeverFlip · Buy check",16,-12,288,19,C.goldBright,"LEFT",true)
+    button(p,"X",298,-9,23,26,function() p:Hide(); FF.Buy:Cancel() end)
+    divider(p,15,-42,300)
+    self.nativeName=text(p,"",16,-50,298,16,C.text)
+    self.nativeQuantity=text(p,"",16,-77,298,15,C.goldBright)
+    self.nativeCost=text(p,"",16,-98,298,15,C.goldBright)
+    self.nativeProfit=text(p,"",16,-119,298,15,C.green)
+    self.nativeStatus=text(p,"",16,-144,298,13,C.muted)
+    self.nativeStatus:SetWordWrap(true);self.nativeStatus:SetHeight(46)
+    button(p,"Back to ForeverFlip",15,-193,300,27,function()
+        local op=FF.Buy.op
+        p:Hide();FF.Buy:Cancel();UI:Show()
+        if op then UI:OpenReview(op) end
+    end)
+    p:Hide()
+end
+function UI:ShowNativeGuard()
+    self:BuildNativeGuard()
+    if not self.nativeGuard then return end
+    self.nativeGuard:Show()
+    self:RefreshNativeGuard()
+    self.handoffHide=true
+    self.frame:Hide()
+    self.handoffHide=false
+end
+function UI:RefreshNativeGuard()
+    local g=self.nativeGuard
+    if not g or not g:IsShown() then return end
+    local b=FF.Buy
+    local p=b and b.nativeSummary
+    if p then
+        self.nativeName:SetText(M.DisplayName(p.op.name,p.op.id))
+        self.nativeQuantity:SetText(p.qty.." units · max "..money(p.cap).." each")
+        self.nativeCost:SetText("Exact total: "..money(p.cost))
+        self.nativeProfit:SetText("Estimated profit: +"..money(p.net))
+    else
+        self.nativeName:SetText(b and b.message and b.message:find("^Bought") and "Purchase completed" or "No verified purchase")
+        self.nativeQuantity:SetText("");self.nativeCost:SetText("");self.nativeProfit:SetText("")
+    end
+    self.nativeStatus:SetText(b and b.message or "")
+    local ok=b and b.active and not b.active.badQuote
+    self.nativeStatus:SetTextColor(unpack(ok and C.goldBright or (b and b.message and b.message:find("^Bought") and C.green or {1,.42,.32,1})))
+    if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) and not (AuctionFrame and AuctionFrame:IsShown()) then g:Hide() end
 end
 
 local function signedMoney(n)

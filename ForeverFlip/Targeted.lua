@@ -12,6 +12,51 @@ local methods={"SendBrowseQuery","GetBrowseResults","HasFullBrowseResults","Requ
     "SendSearchQuery","GetNumItemSearchResults","GetItemSearchResultInfo","HasFullItemSearchResults",
     "RequestMoreItemSearchResults","IsThrottledMessageSystemReady"}
 local sorts={{sortOrder=0,reverseSort=false},{sortOrder=1,reverseSort=false}}
+local hookQueries
+-- Use the native Forever quality filters, not Enum.AuctionHouseFilter.None.
+-- The latter is not a request for all qualities on this client.
+local function qualityFilters()
+    local filters={}
+    for id,enabled in pairs(AUCTION_HOUSE_DEFAULT_FILTERS or {}) do
+        if enabled and type(id)=="number" then filters[#filters+1]=id end
+    end
+    if #filters==0 then
+        local e=Enum and Enum.AuctionHouseFilter
+        for i,name in ipairs({"PoorQuality","CommonQuality","UncommonQuality","RareQuality","EpicQuality","LegendaryQuality"}) do
+            filters[#filters+1]=e and e[name] or i+5
+        end
+    end
+    table.sort(filters)
+    return filters
+end
+-- Camelot/Forever defines real category and subclass filters in AuctionCategories.
+-- Copy only entries belonging to the selected categories, never an empty/unscoped query.
+local function classFilters(categories)
+    local result,seen={},{}
+    for _,category in ipairs(AuctionCategories or {}) do
+        for _,f in ipairs(category.filters or {}) do
+            local name=M.CategoryForClass(f.classID)
+            if name and categories[name] then
+                local key=table.concat({f.classID,f.subClassID or "-",f.inventoryType or "-"},":")
+                if not seen[key] then
+                    seen[key]=true
+                    result[#result+1]={classID=f.classID,subClassID=f.subClassID,inventoryType=f.inventoryType}
+                end
+            end
+        end
+    end
+    if #result==0 then
+        -- Before the native categories are initialized, use only the actual
+        -- primary class IDs present in Forever's nine browse categories.
+        local primary={["Consumables"]=0,["Containers"]=1,["Weapons"]=2,["Armor"]=4,
+            ["Ammo"]=6,["Trade Goods"]=7,["Recipes"]=9,["Quest Items"]=12,["Miscellaneous"]=15}
+        for name,id in pairs(primary) do
+            if categories[name] then result[#result+1]={classID=id} end
+        end
+        table.sort(result,function(a,b) return a.classID<b.classID end)
+    end
+    return result
+end
 local function keyEquals(a,b)
     return type(a)=="table" and type(b)=="table" and a.itemID==b.itemID
         and (a.itemLevel or 0)==(b.itemLevel or 0) and (a.itemSuffix or 0)==(b.itemSuffix or 0)
@@ -19,15 +64,16 @@ local function keyEquals(a,b)
 end
 
 function T:Supported()
-    if not C_AuctionHouse then return false end
-    for _,m in ipairs(methods) do if type(C_AuctionHouse[m])~="function" then return false end end
+    if not C_AuctionHouse then return false,"C_AuctionHouse" end
+    for _,m in ipairs(methods) do if type(C_AuctionHouse[m])~="function" then return false,m end end
     return true
 end
 
 local function status(message) FF:SetStatus(message) end
 function T:Abort(message)
     self.active=nil
-    status(message or "Targeted scan stopped. Previous scan preserved.")
+    local msg=message or "Targeted scan stopped. Previous scan preserved."
+    status(msg); FF:Print(msg)
     if UI.frame then UI:Refresh(false) end
 end
 
@@ -36,12 +82,12 @@ local function ready(s)
 end
 local function request(s,method,phase,...)
     -- Set phase before sending: some clients fire synchronous result events.
-    s.phase, s.sentAt, s.nextSend, s.eventAt = phase, GetTime(), GetTime()+0.4, nil
+    s.phase, s.sentAt, s.nextSend, s.eventAt = phase, GetTime(), GetTime()+0.75, nil
     T.sending=true
     local ok,err=pcall(C_AuctionHouse[method],...)
     T.sending=false
     if not ok then
-        T:Abort("Targeted query rejected. Try Full scan, or fewer categories.")
+        T:Abort("Category query rejected ("..method.."). See chat for details.")
         FF:Print(tostring(err))
     end
     return ok
@@ -119,17 +165,26 @@ function T:Finish(stopped)
     for id,at in pairs(s.checkedAt) do s.market.targetChecked[id]=at end
     local label=stopped and "Stopped" or "Targeted scan"
     local suffix=(s.checked+s.skipped<#s.queue) and " Repeat to cover more." or ""
-    status(string.format("%s: %d / %d candidate items checked; %d skipped.%s",label,s.checked,#s.queue,s.skipped,suffix))
+    local msg=string.format("%s: %d / %d candidate items checked; %d skipped.%s",label,s.checked,#s.queue,s.skipped,suffix)
+    status(msg); FF:Print(msg)
     UI:Refresh(true)
 end
 function T:Start(market,categories,budget)
-    if not self:Supported() then status("Category search API unavailable. Use Full scan."); return false end
-    local filters=M.ClassFilters(categories)
+    local supported,missing=self:Supported()
+    if not supported then self:Abort("Category search API unavailable: "..tostring(missing)); return false end
+    local filters=classFilters(categories)
     if #filters==0 then status("Select at least one category to scan."); return false end
     self.active={market=market,categories=M.NormalizeCategories(categories),budget=budget,filters=filters,
-        phase="browseSend",started=GetTime(),nextSend=GetTime(),book={},checkedAt={},checked=0,skipped=0}
-    status("Searching selected auction categories...")
-    return true
+        phase="browseSend",started=GetTime(),nextSend=GetTime(),book={},checkedAt={},checked=0,skipped=0,quality=qualityFilters()}
+    hookQueries()
+    local names={}
+    for _,name in ipairs(M.CATEGORIES) do if categories[name] then names[#names+1]=name end end
+    local msg="Scanning: "..table.concat(names,", ")
+    status(msg); FF:Print(msg)
+    -- Issue the first permitted query immediately on the player's click.
+    local ok,err=pcall(self.Tick,self,self.active)
+    if not ok then self:Abort("Category scan could not start: "..tostring(err)); return false end
+    return self.active~=nil
 end
 
 local function advance(s,skipped)
@@ -139,7 +194,7 @@ local function advance(s,skipped)
     s.current=nil
     s.index=s.index+1
     s.phase="detailSend"
-    s.nextSend=GetTime()+0.4
+    s.nextSend=GetTime()+0.75
 end
 
 -- Consume only complete search responses, never a partial page. Verify
@@ -182,8 +237,11 @@ function T:Tick(s)
     if now-s.started>240 then self:Finish(true); return end
     if s.phase=="browseSend" then
         if ready(s) then request(s,"SendBrowseQuery","browseWait",{
-            searchString="",sorts=sorts,filters={0},itemClassFilters=s.filters}) end
+            searchString="",minLevel=0,maxLevel=0,sorts=sorts,filters=s.quality,itemClassFilters=s.filters})
+        elseif now-s.started>15 then self:Abort("Auction search is busy. Close other AH search tabs and try again.")
+        else status("Waiting for auction search to be ready...") end
     elseif s.phase=="browseWait" then
+        if now-s.sentAt>25 then self:Abort("Category browse timed out; no complete results. Try again."); return end
         if s.eventAt and now>=s.eventAt+0.15 then
             if C_AuctionHouse.HasFullBrowseResults() then
                 local results=C_AuctionHouse.GetBrowseResults()
@@ -194,15 +252,17 @@ function T:Tick(s)
                 s.phase="detailSend"
                 status(string.format("%d items found; checking up to %d price books...",#results,math.min(#s.queue,self.LIMIT)))
             elseif ready(s) then request(s,"RequestMoreBrowseResults","browseWait") end
-        elseif now-s.sentAt>25 then self:Abort("Category browse timed out. Use Full scan or try again.") end
+        end
     elseif s.phase=="detailSend" then
         if s.index>#s.queue or s.index>self.LIMIT then self:Finish(false); return end
+        if now-s.nextSend>20 then self:Finish(true); return end
         if ready(s) then
             s.current=s.queue[s.index]; s.kind=nil
             status(string.format("Checking prices: %d / %d (of %d candidates)",s.index,math.min(#s.queue,self.LIMIT),#s.queue))
-            request(s,"SendSearchQuery","detailWait",s.current.key,sorts,false)
+            request(s,"SendSearchQuery","detailWait",s.current.key,sorts,true)
         end
     elseif s.phase=="detailWait" then
+        if now-s.sentAt>20 then self:Finish(true); return end
         if s.eventAt and now>=s.eventAt+0.15 then
             local k=s.current.key
             local full
@@ -225,11 +285,10 @@ end
 
 -- Stop if another addon/native search replaces the shared AH query state.
 -- Our own calls set a guard; never modify another addon's frames or hooks.
-local function hookQueries()
+hookQueries=function()
     if T.hooked or not hooksecurefunc or not C_AuctionHouse then return end
     T.hooked=true
     for _,method in ipairs({"SendBrowseQuery","SendSearchQuery","SendSellSearchQuery",
-        "RequestMoreBrowseResults","RequestMoreItemSearchResults","RequestMoreCommoditySearchResults",
         "SearchForItemKeys","SearchForFavorites","ReplicateItems"}) do
         if type(C_AuctionHouse[method])=="function" then
             pcall(hooksecurefunc,C_AuctionHouse,method,function()
@@ -240,7 +299,9 @@ local function hookQueries()
 end
 frame:RegisterEvent("AUCTION_HOUSE_SHOW")
 frame:RegisterEvent("AUCTION_HOUSE_CLOSED")
-frame:RegisterEvent("AUCTION_HOUSE_BROWSE_FAILURE")
+pcall(frame.RegisterEvent,frame,"AUCTION_HOUSE_BROWSE_FAILURE")
+pcall(frame.RegisterEvent,frame,"AUCTION_HOUSE_NEW_RESULTS_RECEIVED")
+pcall(frame.RegisterEvent,frame,"ADDON_ACTION_BLOCKED")
 for e in pairs(browseEvents) do frame:RegisterEvent(e) end
 for e in pairs(itemEvents) do frame:RegisterEvent(e) end
 for e in pairs(commodityEvents) do frame:RegisterEvent(e) end
@@ -248,9 +309,11 @@ frame:SetScript("OnEvent",function(_,event,arg)
     if event=="AUCTION_HOUSE_SHOW" then hookQueries(); return end
     local s=T.active
     if not s then return end
-    if event=="AUCTION_HOUSE_CLOSED" or event=="AUCTION_HOUSE_BROWSE_FAILURE" then
+    if event=="ADDON_ACTION_BLOCKED" and arg=="ForeverFlip" then
+        T:Abort("WoW blocked a targeted query. Send /fflip debug output.")
+    elseif event=="AUCTION_HOUSE_CLOSED" or event=="AUCTION_HOUSE_BROWSE_FAILURE" then
         T:Abort("Auction search ended. Previous scan preserved.")
-    elseif s.phase=="browseWait" and browseEvents[event] then s.eventAt=GetTime()
+    elseif s.phase=="browseWait" and (browseEvents[event] or (event=="AUCTION_HOUSE_NEW_RESULTS_RECEIVED" and arg==nil)) then s.eventAt=GetTime()
     elseif s.phase=="detailWait" and s.current then
         if itemEvents[event] and keyEquals(arg,s.current.key) then
             s.kind="item"; s.eventAt=GetTime()

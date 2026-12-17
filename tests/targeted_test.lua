@@ -48,7 +48,7 @@ C_AuctionHouse={
 assert(loadfile("ForeverFlip/Targeted.lua"))("ForeverFlip",FF)
 local T=FF.Targeted
 local f=lastFrame
-local function tick() clock=clock+0.6; if T.active then T:Tick(T.active) end end
+local function tick() clock=clock+0.9; if T.active then T:Tick(T.active) end end
 local function event(name,arg) f.scripts.OnEvent(f,name,arg) end
 local market=M.NewMarket()
 assert(T:Start(market,{["Trade Goods"]=true,Consumables=true},100000))
@@ -57,6 +57,7 @@ assert(requests[1][1]=="browse")
 local classSet={}
 for _,v in ipairs(requests[1][2].itemClassFilters) do classSet[v.classID]=true end
 assert(classSet[0] and classSet[7] and not classSet[4])
+assert(#requests[1][2].filters==6 and requests[1][2].filters[1]==6)
 event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 tick()
 assert(requests[2][1]=="moreBrowse")
@@ -89,4 +90,21 @@ tick()
 event("AUCTION_HOUSE_CLOSED")
 assert(not T.active and market.latest==old)
 assert(not T:Start(market,{},100000))
-print("Targeted browse, pagination, item/commodity depth, selection, and cancellation tests passed")
+-- Real client category metadata: use only the selected class/subclass.
+AuctionCategories={{filters={{classID=7,subClassID=1},{classID=7,subClassID=2}}},{filters={{classID=0,subClassID=0}}}}
+AUCTION_HOUSE_DEFAULT_FILTERS={[6]=true,[7]=true,[8]=true,[9]=true,[10]=true,[11]=true,[2]=false}
+assert(T:Start(market,{["Trade Goods"]=true},100000))
+local q=requests[#requests][2]
+assert(#q.itemClassFilters==2 and q.itemClassFilters[1].classID==7 and q.itemClassFilters[2].classID==7)
+assert(q.itemClassFilters[1].subClassID==1 and q.itemClassFilters[2].subClassID==2)
+event("AUCTION_HOUSE_NEW_RESULTS_RECEIVED",nil)
+tick()
+assert(#T.active.queue==1 and T.active.queue[1].id==1)
+T:Abort("test")
+-- Never remain silently waiting if the throttled search API isn't ready.
+C_AuctionHouse.IsThrottledMessageSystemReady=function() return false end
+assert(T:Start(market,{["Trade Goods"]=true},100000))
+clock=clock+16
+tick()
+assert(not T.active and FF.status:find("busy"))
+print("Targeted browse, native quality/category filters, pagination, depth, scope, cancellation and throttle tests passed")

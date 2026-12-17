@@ -26,53 +26,81 @@ assert(not T.Plan(op,{{qty=11,total=1100},{qty=30,total=6000}},FF.settings,10000
 assert(not T.Plan(op,{{qty=4,total=400},{qty=30,total=3150}},FF.settings,100000)) -- collapsed resale price
 assert(not T.Plan(op,{{qty=4,total=400,own=true},{qty=30,total=6000}},FF.settings,100000))
 local calls={}
-local quotes=0
 local liveQty=4
-local mode="commodity"
+local nextPrice=200
+local selectedQty=0
+local selectedCost=0
+local selectedAuction
+local dialogVisible=false
 local key={itemID=1,itemLevel=0,itemSuffix=0}
+local mode="commodity"
+local protectedCalls=0
+local function prohibited() protectedCalls=protectedCalls+1;error("Protected purchase API must not be called") end
 C_AuctionHouse={
     MakeItemKey=function() return key end,
     IsThrottledMessageSystemReady=function() return true end,
     SendSearchQuery=function() calls[#calls+1]="search" end,
     HasFullCommoditySearchResults=function() return true end,
-    GetNumCommoditySearchResults=function() return 2 end,
+    GetNumCommoditySearchResults=function() return liveQty>0 and 2 or 1 end,
     GetCommoditySearchResultInfo=function(id,i)
-        return {itemID=id,quantity=i==1 and liveQty or 30,unitPrice=i==1 and 100 or 200}
+        if liveQty==0 then return {itemID=id,quantity=30,unitPrice=nextPrice} end
+        return {itemID=id,quantity=i==1 and liveQty or 30,unitPrice=i==1 and 100 or nextPrice}
     end,
-    StartCommoditiesPurchase=function(id,qty) quotes=quotes+1; calls[#calls+1]={"quote",qty} end,
-    ConfirmCommoditiesPurchase=function(id,qty) calls[#calls+1]={"confirm",qty} end,
+    StartCommoditiesPurchase=prohibited,ConfirmCommoditiesPurchase=prohibited,PlaceBid=prohibited,
     CancelCommoditiesPurchase=function() calls[#calls+1]="cancel" end,
-    GetQuoteDurationRemaining=function() return 5 end,
     HasFullItemSearchResults=function() return true end,
     GetNumItemSearchResults=function() return 2 end,
     GetItemSearchResultInfo=function(k,i)
         return {itemKey=k,auctionID=i,quantity=i==1 and 4 or 30,buyoutAmount=i==1 and 400 or 6000}
     end,
-    PlaceBid=function(id,cost) calls[#calls+1]={"bid",id,cost} end,
 }
+AuctionHouseFrame.CommoditiesBuyFrame={IsShown=function() return mode=="commodity" end,
+    BuyDisplay={GetItemID=function() return 1 end,GetQuantitySelected=function() return selectedQty end,
+        SetQuantitySelected=function(_,n) selectedQty=n;selectedCost=n*100 end,
+        TotalPrice={GetAmount=function() return selectedCost end}}}
+AuctionHouseFrame.ItemBuyFrame={IsShown=function() return mode=="item" end,
+    ItemList={SetSelectedEntryByCondition=function(_,match) if match({auctionID=1,buyoutAmount=400}) then selectedAuction=1 end end}}
+AuctionHouseFrame.BuyDialog={IsShown=function() return dialogVisible end,itemID=1,quantity=3}
+function AuctionHouseFrame:SelectBrowseResult(r) assert(r.itemKey.itemID==1);calls[#calls+1]="native" end
 assert(loadfile("ForeverFlip/Buy.lua"))("ForeverFlip",FF)
 local B=FF.Buy
 local f=frames[#frames]
 local function event(e,...) f.scripts.OnEvent(f,e,...) end
 local function tick() clock=clock+.3; B:Tick() end
 local function review()
+    dialogVisible=false
+    mode="commodity"
     assert(B:Start(op))
     event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
     assert(B.active.phase=="review")
 end
+local function handoff()
+    assert(B:Action() and B.active.phase=="nativeSearch")
+    event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+    assert(B.active.phase=="native")
+end
 review()
-assert(B.active.plan.qty==4 and quotes==0 and #L:DB().lots==0)
--- The price book changes again before the user clicks. Update the plan, do not quote or buy.
+assert(B.active.plan.qty==4 and #L:DB().lots==0)
+-- The quantity shrinks on the user's click and again during the second search.
 liveQty=3
-assert(not B:Action() and B.active.plan.qty==3 and quotes==0)
-assert(B:Action() and B.active.phase=="quote" and quotes==1)
-event("COMMODITY_PRICE_UPDATED",101,303)
-assert(not B.active and #L:DB().lots==0) -- increased quote rejected
-review()
-assert(B:Action())
+assert(B:Action() and B.active.plan.qty==3)
+liveQty=2
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(B.active.phase=="native" and selectedQty==2 and selectedCost==200 and B.nativeSummary.qty==2)
+dialogVisible=true
+AuctionHouseFrame.BuyDialog.quantity=2
+event("COMMODITY_PRICE_UPDATED",101,202)
+assert(B.active.badQuote and calls[#calls]=="cancel" and #L:DB().lots==0)
+dialogVisible=false;tick()
+assert(not B.active)
+-- A native confirmation is tracked only after an exact matching quote and success.
+liveQty=3
+review();handoff()
+assert(selectedQty==3 and selectedCost==300)
+dialogVisible=true
+AuctionHouseFrame.BuyDialog.quantity=3
 event("COMMODITY_PRICE_UPDATED",100,300)
-assert(B.active.phase=="quoted" and #L:DB().lots==0)
-assert(B:Action() and B.active.phase=="pending")
+assert(B.active.quote and #L:DB().lots==0)
 event("COMMODITY_PURCHASED",2,3) -- unrelated event
 assert(#L:DB().lots==0)
 event("COMMODITY_PURCHASED",1,3)
@@ -91,10 +119,12 @@ assert(L:Realized(lot)==0)
 assert(L:ReconcileAuction(lot,13,570,10))
 assert(L:Status(lot)=="Closed" and L:Realized(lot)==260)
 assert(not L:ReconcileAuction(lot,13,570,10))
--- Item auctions send a single exact whole-stack buyout per click.
+-- Item auctions select one exact native listing, never call PlaceBid.
+dialogVisible=false;mode="item"
 assert(B:Start(op));event("ITEM_SEARCH_RESULTS_UPDATED",key);tick()
 assert(B.active.phase=="review")
-assert(B:Action() and calls[#calls][1]=="bid" and calls[#calls][2]==1 and calls[#calls][3]==400)
+assert(B:Action());event("ITEM_SEARCH_RESULTS_UPDATED",key);tick()
+assert(B.active.phase=="native" and selectedAuction==1)
 event("AUCTION_HOUSE_PURCHASE_COMPLETED",1)
 assert(#L:DB().lots==2 and L:DB().lots[1].cost==400)
 -- Pending actions do not count as purchases and recover after reload.
@@ -111,10 +141,28 @@ assert(L:AuctionStatus(14,"Sold - record proceeds"))
 assert(L:ReconcileAuction(p,14,380,0,2))
 assert(L:Status(p)=="Closed" and L:Realized(p)==360)
 -- A replacement quote while confirmation is visible must not be accepted.
-review()
-assert(B:Action())
+liveQty=3
+review();handoff()
+dialogVisible=true
+AuctionHouseFrame.BuyDialog.quantity=3
 event("COMMODITY_PRICE_UPDATED",100,300)
-assert(B.active.phase=="quoted")
+assert(B.active.quote)
 event("COMMODITY_PRICE_UPDATED",101,303)
-assert(not B.active)
-print("Partial sales and quote replacement tests passed")
+assert(B.active.badQuote and not B.active.quote)
+dialogVisible=false;tick()
+-- A fresh book with no profitable units must not open the native buy panel.
+liveQty=3;review();liveQty=0
+assert(not B:Action() and not B.active)
+-- Resale price collapses during handoff: do not prepare a purchase.
+liveQty=3;nextPrice=200;review();assert(B:Action())
+nextPrice=105;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(not B.active and protectedCalls==0)
+-- A Buy button click can automatically open the native panel, but it never spends gold.
+liveQty=4;nextPrice=200;dialogVisible=false;mode="commodity"
+assert(B:Start(op,true));event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick();tick()
+assert(B.active.phase=="nativeSearch")
+liveQty=3;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(B.active.phase=="native" and selectedQty==3)
+liveQty=0;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(not B.active and selectedQty==0 and protectedCalls==0)
+print("Partial sales, shrinking handoff quantities, strict quote cancellation and blocked purchase API tests passed")
