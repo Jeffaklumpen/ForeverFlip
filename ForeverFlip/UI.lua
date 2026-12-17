@@ -316,7 +316,7 @@ function UI:ShowTradeTooltip(row)
     local name,icon=self:ResolveItem(r,true)
     f.itemName:SetText(name)
     f.itemIcon:SetTexture(icon)
-    f.itemMeta:SetText(r.category.."  |  "..(r.historyBased and (r.samples.." price scans") or "Early estimate"))
+    f.itemMeta:SetText(r.category.."  |  "..(r.saleCapped and "Based on recent sales price" or (r.historyBased and (r.samples.." price scans") or "Early estimate")))
     f.net:SetText("+"..money(r.net))
     f.quantity:SetText(tostring(r.units).." units")
     f.buy:SetText(money(r.buy))
@@ -562,7 +562,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.4-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.5-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -1018,7 +1018,7 @@ function UI:BuildLedger(parent)
     self.ledgerPageLabel=text(pane,"",1080,-589,100,14,C.muted,"CENTER")
     button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
     button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
-    text(pane,"Click an item to see its complete flip overview.",18,-589,910,14,C.muted)
+    text(pane,"Open your mailbox to record matched sales automatically.",18,-589,910,14,C.muted)
     self:BuildLedgerDetail(parent)
     pane:Hide()
 end
@@ -1038,6 +1038,9 @@ function UI:RefreshLedger()
     local note=missing>0 and (missing.." listed items lack recorded purchases") or (stats.pending>0 and (stats.pending.." unconfirmed purchases") or "")
     if d and d.owned and d.owned.at then
         note=note..(note~="" and " | " or "").."Listings checked "..(date and date("%H:%M",d.owned.at) or "recently")
+    end
+    if d and d.lastMailImport and time()-d.lastMailImport.at<3600 then
+        note=note..(note~="" and " | " or "")..d.lastMailImport.count.." sale(s) recorded from mail"
     end
     self.ledgerPending:SetText(note)
     local list={}
@@ -1123,7 +1126,7 @@ function UI:BuildLedgerDetail(parent)
     text(body,"Linked auction",15,-127,255,16,C.goldBright)
     self.ledgerAuctionLabel=text(body,"",15,-151,450,14,C.text)
     self.ledgerAuctionNav=button(body,"Next auction",15,-176,140,31,function()
-        UI.ledgerAuctionIndex=(UI.ledgerAuctionIndex or 1)+1; UI:RefreshLedgerDetail()
+        UI.ledgerMailInvoice=nil; UI.ledgerAuctionIndex=(UI.ledgerAuctionIndex or 1)+1; UI:RefreshLedgerDetail()
     end)
     self.ledgerLink=button(body,"Link listing",165,-176,135,31,function()
         local l=FF.Ledger; local lot=UI.ledgerSelected
@@ -1151,6 +1154,10 @@ function UI:BuildLedgerDetail(parent)
         local fees=M.ParseMoney(UI.ledgerFees:GetText(),"s")
         local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
         local ok=false
+        local invoice=UI.ledgerMailInvoice
+        if invoice and FF.MailTracker:IsUsed(invoice) then
+            UI.ledgerDetailMessage:SetText("This mail has already been recorded. Check your history."); return
+        end
         if proceeds and fees and lot then
             if a and (a.status=="Sold - record proceeds" or a.status=="Listed" or a.status=="Unknown - verify") then
                 if qty and qty<=a.qty then ok=l:ReconcileAuction(lot,a.id,proceeds,fees,qty) end
@@ -1158,6 +1165,8 @@ function UI:BuildLedgerDetail(parent)
         end
         UI.ledgerDetailMessage:SetText(ok and "Sale recorded." or "Check units, proceeds and linked auction status.")
         if ok then
+            if invoice and invoice.qty==qty and invoice.net==proceeds then FF.MailTracker:MarkUsed(invoice) end
+            UI.ledgerMailInvoice=nil
             UI.ledgerProceeds:SetText("0s"); UI.ledgerFees:SetText("0s"); UI:RefreshLedger()
         end
     end,true)
@@ -1187,7 +1196,9 @@ function UI:BuildLedgerDetail(parent)
         local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
         local expected=a and a.status=="Sold - record proceeds" and a.qty or nil
         local candidates=FF.Ledger:SaleInvoices(lot,expected)
+        UI.ledgerMailInvoice=nil
         if #candidates==1 then
+            UI.ledgerMailInvoice=FF.MailTracker and candidates[1] or nil
             UI.ledgerQty:SetText(tostring(candidates[1].qty))
             UI.ledgerProceeds:SetText(money(candidates[1].net))
             UI.ledgerFees:SetText("0s")
@@ -1241,7 +1252,9 @@ function UI:BuildLedgerDetail(parent)
         local g=UI:CurrentLedgerGroup()
         if not g then return end
         local candidates=FF.Ledger:SaleInvoices({name=g.name,qty=g.remaining,soldQty=0})
+        UI.groupMailInvoice=nil
         if #candidates==1 then
+            UI.groupMailInvoice=FF.MailTracker and candidates[1] or nil
             UI.groupSaleQty:SetText(tostring(candidates[1].qty))
             UI.groupSaleIncome:SetText(money(candidates[1].net))
             UI.groupSaleMessage:SetText("Found one matching sale mail. Check the amount before saving.")
@@ -1254,8 +1267,15 @@ function UI:BuildLedgerDetail(parent)
         local n=tonumber(UI.groupSaleQty:GetText())
         local income=M.ParseMoney(UI.groupSaleIncome:GetText(),"g")
         local ok,why=false,"Select the item first."
+        local invoice=UI.groupMailInvoice
+        if invoice and FF.MailTracker:IsUsed(invoice) then
+            UI.groupSaleMessage:SetText("This mail has already been recorded. Check your history."); return
+        end
         if g then ok,why=FF.Ledger:RecordGroupSale(g.itemID,n,income) end
-        if ok then sale:Hide(); UI:RefreshLedger()
+        if ok then
+            if invoice and invoice.qty==n and invoice.net==income then FF.MailTracker:MarkUsed(invoice) end
+            UI.groupMailInvoice=nil
+            sale:Hide(); UI:RefreshLedger()
         else UI.groupSaleMessage:SetText(why or "Check the amount and number sold.") end
     end,true)
     button(sale,"Cancel",245,-250,215,42,function() sale:Hide() end)
@@ -1291,6 +1311,7 @@ function UI:ShowAddPurchase()
     self.addPurchasePanel:Show()
 end
 function UI:ShowGroupSale()
+    self.groupMailInvoice=nil
     local group=self:CurrentLedgerGroup()
     if not group or group.remaining<=0 then return end
     if self.addPurchasePanel then self.addPurchasePanel:Hide() end
@@ -1302,6 +1323,7 @@ function UI:OpenLedgerGroup(group)
     self:OpenLedgerDetail(group.lots[1],false,false)
 end
 function UI:OpenLedgerDetail(p,pending,advanced)
+    self.ledgerMailInvoice=nil; self.groupMailInvoice=nil
     if self.addPurchasePanel then self.addPurchasePanel:Hide() end
     if self.groupSalePanel then self.groupSalePanel:Hide() end
     self.ledgerSelected,self.ledgerSelectedPending=p,pending

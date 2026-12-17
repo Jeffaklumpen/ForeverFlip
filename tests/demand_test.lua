@@ -31,17 +31,16 @@ local m=M.NewMarket()
 M.Record(m,book,time(),"all")
 local s={minSold=0,minROI=10,minProfit=0,maxSpend=100000}
 local results=M.Find(m,s,100000)
-assert(#results==5)
+assert(#results==4)
 M.Sort(results,"soldPerDay",false)
 assert(results[1].id==1 and results[1].soldPerDay==90)
 assert(results[1].demand.marketHours==10/90*24 and results[1].demand.label=="Fast")
-assert(results[2].id==5 and results[2].flipScore<=25 and not results[2].demand.marketHours and results[2].demand.priceRisk)
-assert(results[3].id==2 and results[3].flipScore==0)
+assert(results[1].saleCapped and results[1].sell==180 and results[1].askTarget==199 and results[1].net==710)
+assert(results[2].id==2 and results[2].flipScore==0)
+for _,r in ipairs(results) do assert(r.id~=5) end
 local label,tone=D.Presentation(results[1])
 assert(label=="Likely fast" and tone=="green")
 label,tone=D.Presentation(results[2])
-assert(label=="High sell price" and tone=="warning")
-label,tone=D.Presentation(results[3])
 assert(label=="No sales seen" and tone=="warning")
 label,tone=D.Presentation({demandState="No data"})
 assert(label=="No sales data" and tone=="muted")
@@ -50,7 +49,7 @@ assert(D.Presentation({demandState="Limited data"})=="Too little data")
 assert(D.Rate(0)=="0" and D.Rate(.07)=="<1")
 s.minSold=20
 results=M.Find(m,s,100000)
-assert(#results==2)
+assert(#results==1)
 s.minSold=100
 assert(#M.Find(m,s,100000)==0)
 -- Strong safety ratings need realistic prices, recent data, market volume,
@@ -86,3 +85,28 @@ local label,classification,tone=D.ScorePresentation({flipScore=15})
 assert(label=="15" and classification=="High risk" and tone=="risk")
 assert(D.ScorePresentation({})=="-")
 print("External demand, price risk, market/time isolation, missing vs zero, scores and filter passed")
+-- Recent estimated sale prices lower the actual sell/profit estimate, not
+-- merely the score, for both discovery and the subsequent live buy guard.
+function CreateFrame()
+    return {RegisterEvent=function() end,SetScript=function() end}
+end
+assert(loadfile("ForeverFlip/Trading.lua"))("ForeverFlip",FF)
+FF.DemandImport.items[6]={sold=15,hours=24,avg=80000,sure=12}
+local example={}
+M.Add(example,6,"Example",1,50000,1,"Trade Goods")
+M.Add(example,6,"Example",3,450000,1,"Trade Goods")
+local bookMarket=M.NewMarket()
+M.Record(bookMarket,example,time(),"all")
+local opts={maxSpend=100000,minProfit=1}
+local r=M.Find(bookMarket,opts,100000)[1]
+assert(r and r.sell==80000 and r.askTarget==149999 and r.net==26000 and r.saleCapped)
+local live={{qty=1,total=50000},{qty=3,total=450000}}
+local plan=FF.Trading.Plan(r,live,opts,100000,70000)
+assert(plan and plan.sell==70000 and plan.net==16500)
+plan=FF.Trading.Plan(r,live,opts,100000,100000)
+assert(plan and plan.sell==80000 and plan.net==26000)
+assert(not FF.Trading.Plan(r,live,opts,100000,51000))
+assert(#M.Find(bookMarket,{maxSpend=100000,minProfit=26001},100000)==0)
+assert(not D:PriceCeiling(6,"Trade Goods","EU / PvP / Horde",time()))
+assert(not D:PriceCeiling(6,"Trade Goods",market,time()+86400))
+print("Recent sale ceiling, realistic discovery profit and live purchase recheck passed")

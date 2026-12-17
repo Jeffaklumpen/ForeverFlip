@@ -367,6 +367,12 @@ function M.Find(market, settings, money)
             local target = nextPrice - 1
             local historyBased = ref and samples >= 3
             if historyBased then target = math.min(target, ref) end
+            local askTarget=target
+            local saleCeiling
+            if FF.Demand and FF.Demand.PriceCeiling then
+                saleCeiling=FF.Demand:PriceCeiling(id,category,FF.marketKey,time())
+                if saleCeiling then target=math.min(target,saleCeiling) end
+            end
             local support = item.levels[nextPrice] or 0
             local plausible = historyBased or
                 (target <= low * 2 and support >= math.max(2, math.ceil(qty * 0.25)))
@@ -383,6 +389,7 @@ function M.Find(market, settings, money)
                     nextPrice = nextPrice, sell = target, cost = cost, net = net,
                     roi = roi, ref = ref, samples = samples, historyBased = not not historyBased,
                     support = support,
+                    askTarget=askTarget, saleCeiling=saleCeiling, saleCapped=target<askTarget,
                     observedAt=item.observedAt or latest.at,
                     priceEvidence=M.PriceEvidence(history,latest.at),
                     fundShare=type(money)=="number" and money>0 and cost/money or nil,

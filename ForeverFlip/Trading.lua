@@ -10,7 +10,7 @@ local function positive(n) return type(n)=="number" and n>0 and n%1==0 end
 -- ceiling and resale estimate are hard caps, but quantity and spend are
 -- governed by current supply, the player's current max-spend filter and gold.
 -- A cheap wall we cannot clear remains a competitor, not fictional profit.
-function T.Plan(op,rows,settings,funds)
+function T.Plan(op,rows,settings,funds,saleCeiling)
     if not op or not positive(op.buy) or not positive(op.units) or not positive(op.sell) then return nil,"Invalid scan result." end
     local budget=math.max(0,math.min(settings.maxSpend or 100000,funds or 0))
     local observation={available=0,availableCost=0,cap=op.buy,budget=budget}
@@ -59,7 +59,7 @@ function T.Plan(op,rows,settings,funds)
         if nextPrice then
             -- Every unbought auction, including our own, sets an upper bound
             -- on the resale price; own listings do not count as market support.
-            local sell=math.min(op.sell,nextPrice-1)
+            local sell=math.min(op.sell,nextPrice-1,saleCeiling or math.huge)
             local netEach=sell-math.ceil(sell*M.AH_FEE_PCT/100)
             local proceeds=netEach*qty
             local net=proceeds-cost
@@ -211,11 +211,16 @@ function L:Link(p,row)
     p.auctions[#p.auctions+1]={id=row.auctionID,qty=row.quantity,originalQty=row.quantity,status="Listed",at=time(),buyout=row.buyoutAmount}
     return true
 end
-function L:AuctionStatus(id,status)
+function L:AuctionStatus(id,status,origin)
     local p,a=self:FindAuction(id)
     if not a or a.status=="Reconciled" then return false end
     -- Do not let a stale owned list reverse a terminal event.
-    if a.status=="Cancelled" or a.status=="Expired" or a.status=="Returned (manual)" or a.status=="Sold - record proceeds" then return false end
+    if a.status=="Cancelled" or a.status=="Expired" or a.status=="Returned (manual)" then return false end
+    if a.status=="Sold - record proceeds" and status~=a.status then return false end
+    if status=="Sold - record proceeds" then
+        a.soldSeenAt=a.soldSeenAt or time()
+        if origin=="notification" then a.soldAt=a.soldAt or time() end
+    end
     a.status=status
     local d=self:DB()
     if status~="Listed" and d and d.owned then
@@ -228,6 +233,7 @@ function L:ReconcileAuction(p,id,net,fee,qty)
     if found~=p or not a or (a.status~="Sold - record proceeds" and a.status~="Listed" and a.status~="Unknown - verify") then return false end
     qty=qty or a.qty
     if not positive(qty) or qty>a.qty or not self:RecordSale(p,qty,net,fee) then return false end
+    p.sales[#p.sales].auctionID=id
     a.originalQty=a.originalQty or a.qty
     a.qty=a.qty-qty
     if a.qty==0 then a.status="Reconciled" end
@@ -440,6 +446,7 @@ end
 -- Read-only mailbox assistance. Never take attachments or assume that a
 -- matching item name belongs to a specific flip; the player confirms.
 function L:SaleInvoices(p,expectedQty)
+    if FF.MailTracker then return FF.MailTracker:AvailableInvoices(p,expectedQty) end
     local matches={}
     if not p or not MailFrame or not MailFrame:IsShown() or not GetInboxNumItems
         or not GetInboxInvoiceInfo or not GetInboxHeaderInfo then return matches end
@@ -478,7 +485,7 @@ f:SetScript("OnEvent",function(_,event,a,b,c)
     local changed=false
     if event=="AUCTION_CANCELED" and a then changed=L:AuctionStatus(a,"Cancelled")
     elseif event=="AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" and c then
-        if a==4 then changed=L:AuctionStatus(c,"Sold - record proceeds")
+        if a==4 then changed=L:AuctionStatus(c,"Sold - record proceeds","notification")
         elseif a==5 then changed=L:AuctionStatus(c,"Expired") end
     elseif event=="OWNED_AUCTIONS_UPDATED" then
         changed=L:SyncOwned(true)

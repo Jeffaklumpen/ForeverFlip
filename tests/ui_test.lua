@@ -76,7 +76,7 @@ assert(loadfile("ForeverFlip/Market.lua"))("ForeverFlip",FF)
 local M=FF.Market
 assert(loadfile("ForeverFlip/Demand.lua"))("ForeverFlip",FF)
 FF.DemandImport={schema=1,key="EU / Normal / Horde",at=time()-3600,items={
-    [1]={sold=80,hours=24,avg=200,sure=70},[2]={sold=12,hours=24,avg=100}
+    [1]={sold=80,hours=24,avg=200,sure=70},[2]={sold=1,hours=24,avg=110}
 }}
 FF.settings={maxSpend=100000,minProfit=0,minROI=5,category="All items",sortKey="flipScore",sortAscending=false}
 FF.character={ruleset="Normal"}
@@ -129,10 +129,10 @@ assert(U.rows[1].scoreLabel:GetText()=="High risk")
 U.rows[1]:Run("OnEnter")
 assert(U.tradeTooltip:IsShown() and U.tradeTooltip.quantity:GetText()=="10 units")
 assert(U.tradeTooltip.cost:GetText()=="10s")
-assert(U.tradeTooltip.outlook:GetText()=="High sell price")
-assert(U.tradeTooltip.activity:GetText()=="~12")
-assert(U.tradeTooltip.avg:GetText()=="1s")
-assert(U.tradeTooltip.activityHint:GetText():find("cover purchase cost"))
+assert(U.tradeTooltip.outlook:GetText()=="Likely slow")
+assert(U.tradeTooltip.activity:GetText()=="~1")
+assert(U.tradeTooltip.avg:GetText()=="1s 10c")
+assert(U.tradeTooltip.activityHint:GetText():find("Large quantity compared with recent market sales"))
 assert(U.tradeTooltip.score:GetText():find("High risk"))
 U.rows[1]:Run("OnLeave")
 assert(not U.tradeTooltip:IsShown())

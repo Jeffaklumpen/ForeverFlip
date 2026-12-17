@@ -170,7 +170,8 @@ local function build(s)
         local d=FF.Demand and FF.Demand:Lookup(s.op.id,s.op.category,FF.marketKey,time())
         if not d or d.daily<FF.settings.minSold then return nil,"Sales data no longer meets your minimum sold/day." end
     end
-    local p,err,observation=T.Plan(s.op,list,FF.settings,GetMoney())
+    local ceiling=FF.Demand and FF.Demand:PriceCeiling(s.op.id,s.op.category,FF.marketKey,time())
+    local p,err,observation=T.Plan(s.op,list,FF.settings,GetMoney(),ceiling)
     B.observation=observation
     return p,err
 end

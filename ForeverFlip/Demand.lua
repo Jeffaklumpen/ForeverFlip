@@ -33,6 +33,14 @@ function D:Lookup(id,category,key,now)
         last=number(r.last) and r.last<=now and r.last or nil,
         age=math.max(0,now-data.at)}
 end
+-- Recent estimated completed-sale prices may LOWER an asking-price
+-- based estimate, but never raise it or alter an actual purchase price.
+-- Lookup already rejects wrong-market, expired and low-coverage datasets.
+function D:PriceCeiling(id,category,key,now)
+    local d=self:Lookup(id,category,key,now)
+    if d and d.sold>0 and d.avg then return math.floor(d.avg),d end
+    return nil,d
+end
 local function clamp(n) return math.max(0,math.min(1,n)) end
 -- Risk-first, deliberately not a sale probability. Do not reward large paper
 -- profits: use realistic margin buffer, demand and evidence quality instead.
