@@ -714,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.11-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.12-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -1202,7 +1202,7 @@ function UI:BuildLedger(parent)
     self.ledgerPageLabel=text(pane,"",1080,-589,100,14,C.muted,"CENTER")
     button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
     button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
-    text(pane,"Open mailbox to capture sale mail. Refresh listings to resolve uncertain matches.",18,-589,910,14,C.muted)
+    text(pane,"Open mailbox to capture sale mail. /fflip mail shows unmatched receipts.",18,-589,910,14,C.muted)
     self:BuildLedgerDetail(parent)
     pane:Hide()
 end
@@ -1228,7 +1228,7 @@ function UI:RefreshLedger()
     end
     local pendingMail=FF.MailTracker and FF.MailTracker:PendingCount() or 0
     if pendingMail>0 then
-        note=note..(note~="" and " | " or "")..pendingMail.." saved sale mail(s) to check"
+        note=note..(note~="" and " | " or "")..pendingMail.." saved sale mail(s) | /fflip mail"
     end
     self.ledgerPending:SetText(note)
     local list={}

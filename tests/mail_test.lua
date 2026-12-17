@@ -11,10 +11,12 @@ end
 local visible=true
 MailFrame={IsShown=function() return visible end}
 local inbox={}
-function GetInboxNumItems() return #inbox end
+function GetInboxNumItems() return #inbox,#inbox end
 function GetInboxInvoiceInfo(i)
     local r=inbox[i]
-    return r.kind or "seller",r.name or "Rabbit",nil,r.gross,r.gross,r.deposit or 100,r.cut or 895,0,nil,nil,r.qty or 1
+    local qty=r.qty or 1
+    if r.noQty then qty=nil end
+    return r.kind or "seller",r.name or "Rabbit",nil,r.bid or r.gross,r.gross,r.deposit or 100,r.cut or 895,r.delay or 0,nil,nil,qty
 end
 function GetInboxHeaderInfo(i)
     local r=inbox[i]
@@ -197,3 +199,96 @@ assert(Mail:AutoRecordSales()==1 and retained.soldQty==1)
 assert(L:DeleteLots({retained.id},op.id))
 assert(Mail:AutoRecordSales()==0 and #L:Groups()==0)
 print("Forgotten listing invoice ambiguity and mail deduplication after deletion passed")
+
+-- Two separate, identical sales, with one letter's gold already taken.
+-- The paid seller invoice still contains the exact winning price/cut.
+FF.character={}
+now=now+1000
+local first,firstID=list(1,41000)
+local second,secondID=list(1,41000)
+now=now+3600
+inbox={{gross=41000,arrived=now,cash=0},{gross=41000,arrived=now}}
+local f=frames[#frames]
+f.event(nil,"MAIL_SHOW")
+assert(first.soldQty==1 and second.soldQty==1)
+assert(first.proceeds==40105 and second.proceeds==40105)
+assert(#Mail:Journal().rows==2)
+inbox={{gross=41000,arrived=now,cash=0}}
+f.event(nil,"MAIL_INBOX_UPDATE")
+inbox={}
+f.event(nil,"MAIL_INBOX_UPDATE")
+assert(Mail:AutoRecordSales()==0 and #Mail:Journal().rows==2)
+
+-- When the client presents the second identical letter after removing
+-- the first (rather than returning both together), don't reuse the first
+-- consumed fingerprint. An authoritative empty inbox separates them.
+FF.character={}
+now=now+1000
+local x,xID=list(1,42000)
+local y,yID=list(1,42000)
+L:AuctionStatus(xID,"Sold - record proceeds","notification")
+now=now+3600
+f.event(nil,"MAIL_SHOW")
+inbox={{gross=42000,arrived=now}}
+f.event(nil,"MAIL_INBOX_UPDATE")
+assert(x.soldQty==1 and y.soldQty==0)
+inbox={}
+f.event(nil,"MAIL_INBOX_UPDATE")
+assert(Mail:Journal().rows[1].retired)
+inbox={{gross=42000,arrived=now}}
+f.event(nil,"MAIL_INBOX_UPDATE")
+assert(y.soldQty==1 and #Mail:Journal().rows==2)
+assert(Mail:AutoRecordSales()==0)
+
+-- Same-price invoices can have different sets of candidate auctions.
+-- The complete connected set has an exact assignment, even though
+-- the second invoice has two possible matches and the first only one.
+FF.character={}
+now=now+1000
+local older=list(1,43000)
+local arrived=now+60
+now=now+600
+local newer=list(1,43000)
+inbox={{gross=43000,arrived=arrived},{gross=43000,arrived=now}}
+assert(Mail:AutoRecordSales()==2 and older.soldQty==1 and newer.soldQty==1)
+-- A notification delivered after login must not block an earlier paid mail.
+FF.character={}
+now=now+1000
+local late,lateID=list(1,44000)
+now=now+7200
+L:AuctionStatus(lateID,"Sold - record proceeds","notification")
+inbox={{gross=44000,arrived=now-3600}}
+assert(Mail:AutoRecordSales()==1 and late.soldQty==1)
+-- Missing invoice details survive collection with a reason; no quantity
+-- or net proceeds is guessed and no phantom sale is booked.
+FF.character={}
+now=now+1000
+local partial=list(1,45000)
+inbox={{gross=45000,arrived=now,noQty=true}}
+f.event(nil,"MAIL_INBOX_UPDATE")
+assert(partial.soldQty==0 and Mail:PendingCount()==1)
+local savedPartial=Mail:Journal().rows[1]
+assert(savedPartial.auto==false and savedPartial.reason:find("quantity"))
+inbox={}
+f.event(nil,"MAIL_INBOX_UPDATE")
+f.event(nil,"MAIL_CLOSED")
+assert(Mail:PendingCount()==1 and Mail:AutoRecordSales()==0)
+assert(not savedPartial.used)
+
+-- Native collection hooks are read-only and installed once. Capture
+-- immediately after the normal request, before the simulated removal.
+FF.character={}
+now=now+1000
+local hooked=list(1,46000)
+local hooks={}
+function TakeInboxMoney() error("addon must not call protected collection") end
+function AutoLootMailItem() error("addon must not call protected collection") end
+function hooksecurefunc(name,fn) assert(not hooks[name]); hooks[name]=fn end
+f.event(nil,"MAIL_SHOW")
+assert(hooks.TakeInboxMoney and hooks.AutoLootMailItem)
+inbox={{gross=46000,arrived=now}}
+hooks.TakeInboxMoney()
+inbox={}
+f.event(nil,"MAIL_INBOX_UPDATE")
+assert(hooked.soldQty==1 and Mail:AutoRecordSales()==0)
+print("Identical Open All receipts, cash-already-taken, sequential duplicate fingerprints, asymmetric matching, delayed sales and diagnostic cache passed")

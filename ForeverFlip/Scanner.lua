@@ -349,5 +349,6 @@ SLASH_FOREVERFLIP2 = "/foreverflip"
 SlashCmdList.FOREVERFLIP = function(input)
     local command = (input or ""):match("^%s*(.-)%s*$"):lower()
     if command == "debug" and FF.Launchers then FF.Launchers:Debug(); return end
+    if command == "mail" and FF.MailTracker then FF.MailTracker:Debug(); return end
     FF:ToggleWindow(false)
 end
