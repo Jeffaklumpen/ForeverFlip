@@ -304,10 +304,149 @@ function UI:BuildTradeTooltip()
     f.activityHint:SetWordWrap(true); f.activityHint:SetHeight(43)
     f.source=text(f,"",16,-463,358,11,C.muted)
     f.source:SetWordWrap(true); f.source:SetHeight(34)
-    text(f,"Click item to check current prices.",16,-512,358,12,C.goldBright)
+    text(f,"Hold Shift: score details  |  Click: live prices",16,-512,358,12,C.goldBright)
     f:Hide()
     self.tradeTooltip=f
     return f
+end
+
+-- Shift replaces the compact tooltip with an audit of the same score.
+-- Use one non-interactive, screen-clamped frame and reuse its rows.
+function UI:BuildScoreTooltip()
+    if self.scoreTooltip then return self.scoreTooltip end
+    local f=CreateFrame("Frame",nil,UIParent,"BackdropTemplate")
+    f:SetSize(570,550)
+    f:SetFrameStrata("TOOLTIP")
+    f:SetClampedToScreen(true)
+    f:EnableMouse(false)
+    surface(f,C.root,C.gold,"Ornate")
+    f.itemIcon=f:CreateTexture(nil,"ARTWORK")
+    f.itemIcon:SetSize(40,40); f.itemIcon:SetPoint("TOPLEFT",f,"TOPLEFT",15,-14)
+    f.itemIcon:SetTexCoord(.07,.93,.07,.93)
+    f.itemName=text(f,"",65,-13,485,18,C.goldBright,"LEFT",true)
+    text(f,"Score breakdown  |  Release Shift for overview",65,-37,485,13,C.muted)
+    f.total=text(f,"",16,-65,538,22,C.goldBright,"LEFT",true)
+    f.calculation=text(f,"",16,-94,538,14,C.muted)
+    f.calculation:SetWordWrap(true); f.calculation:SetHeight(32)
+    f.factors=CreateFrame("Frame",nil,f); f.factors:SetAllPoints(f)
+    text(f.factors,"Factor",16,-128,325,13,C.goldBright)
+    text(f.factors,"Earned / max",350,-128,105,13,C.goldBright,"RIGHT")
+    text(f.factors,"Not earned",465,-128,89,13,C.goldBright,"RIGHT")
+    divider(f.factors,16,-146,538)
+    f.parts={}
+    for i=1,10 do
+        local y=-151-(i-1)*34
+        local row=CreateFrame("Frame",nil,f.factors)
+        row:SetSize(538,32); row:SetPoint("TOPLEFT",f.factors,"TOPLEFT",16,y)
+        local bg=row:CreateTexture(nil,"BACKGROUND")
+        bg:SetAllPoints(row); bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
+        local part={}
+        part.name=text(row,"",4,-1,326,14,C.text)
+        part.detail=text(row,"",4,-16,326,12,C.muted)
+        part.points=text(row,"",333,-7,106,16,C.green,"RIGHT")
+        part.missing=text(row,"",449,-7,85,15,C.warning,"RIGHT")
+        f.parts[i]=part
+    end
+    f.rules=CreateFrame("Frame",nil,f); f.rules:SetAllPoints(f)
+    text(f.rules,"Risk caps (applied in order)",16,-502,330,15,C.goldBright)
+    text(f.rules,"Max score",350,-503,105,13,C.muted,"RIGHT")
+    text(f.rules,"Deduction",465,-503,89,13,C.muted,"RIGHT")
+    divider(f.rules,16,-522,538)
+    f.noCaps=text(f.rules,"No active risk caps.",16,-530,538,14,C.muted)
+    f.caps={}
+    f.notice=text(f,"",16,-135,538,15,C.muted)
+    f.notice:SetWordWrap(true); f.notice:SetHeight(74)
+    f.footer=text(f,"",16,-1,538,12,C.muted)
+    f.footer:ClearAllPoints(); f.footer:SetPoint("BOTTOMLEFT",f,"BOTTOMLEFT",16,12)
+    f:Hide()
+    self.scoreTooltip=f
+    return f
+end
+
+function UI:ShowScoreTooltip(row)
+    local r=row.result
+    local f=self:BuildScoreTooltip()
+    local name,icon=self:ResolveItem(r,true)
+    f.itemName:SetText(name); f.itemIcon:SetTexture(icon)
+    local score,label,tone=FF.Demand.ScorePresentation(r)
+    f.total:SetText(score=="-" and ("Score: Unknown"..(label=="Unknown" and "" or ("  |  "..label))) or ("Score: "..score.."/100  |  "..label))
+    f.total:SetTextColor(unpack(C[tone] or C.muted))
+    local trace=r.scoreBreakdown
+    local height
+    if trace and trace.kind=="scored" then
+        f.factors:Show(); f.rules:Show(); f.notice:Hide()
+        f.calculation:SetText(string.format("Base: %.2f -> %d rounded  |  Not earned: %.2f  |  Caps: -%d",trace.raw,trace.base,math.max(0,100-trace.raw),trace.base-trace.final))
+        for i,part in ipairs(trace.components) do
+            local fields=f.parts[i]
+            fields.name:SetText(part.label); fields.detail:SetText(part.detail)
+            fields.points:SetText(string.format("%.2f / %g",part.points,part.max))
+            fields.points:SetTextColor(unpack(part.points>0 and C.green or C.muted))
+            local missing=math.max(0,part.max-part.points)
+            fields.missing:SetText(missing>=.005 and string.format("-%.2f",missing) or "0.00")
+            fields.missing:SetTextColor(unpack(missing>=.005 and C.warning or C.muted))
+        end
+        for i,cap in ipairs(trace.caps) do
+            if not f.caps[i] then
+                local y=-528-(i-1)*28
+                local fields={}
+                fields.name=text(f.rules,"",16,y,330,13,C.text)
+                fields.name:SetWordWrap(true); fields.name:SetHeight(27)
+                fields.limit=text(f.rules,"",350,y-3,105,14,C.muted,"RIGHT")
+                fields.loss=text(f.rules,"",465,y-3,89,15,C.warning,"RIGHT")
+                f.caps[i]=fields
+            end
+            local fields=f.caps[i]
+            fields.name:SetText(cap.reason)
+            fields.limit:SetText(tostring(cap.max).."/100")
+            fields.loss:SetText(cap.lost>0 and ("-"..cap.lost) or "0")
+            fields.loss:SetTextColor(unpack(cap.lost>0 and C.risk or C.muted))
+            fields.name:Show(); fields.limit:Show(); fields.loss:Show()
+        end
+        for i=#trace.caps+1,#f.caps do
+            local fields=f.caps[i]
+            fields.name:Hide(); fields.limit:Hide(); fields.loss:Hide()
+        end
+        if #trace.caps==0 then f.noCaps:Show() else f.noCaps:Hide() end
+        height=math.max(585,528+#trace.caps*28+54)
+        f.footer:SetText("A cap deducts 0 if the score is already lower. Factor points shown to 2 decimals.")
+    else
+        f.factors:Hide(); f.rules:Hide(); f.notice:Show()
+        if trace and trace.kind=="zero" then
+            f.calculation:SetText("Rule: no recent sales sets Score to 0.")
+            f.notice:SetText("The weighted score is not calculated when no recent sales were detected.")
+        else
+            f.calculation:SetText("Not enough usable data to assign points.")
+            f.notice:SetText((trace and trace.reason or "No score breakdown is available.")..
+                (trace and trace.note and ("\n"..trace.note) or ""))
+        end
+        height=238
+        f.footer:SetText("Unknown is not a score of zero.")
+        if trace and trace.kind=="zero" then f.footer:SetText("This score is a market risk estimate, not a sale guarantee.") end
+    end
+    f:SetHeight(height)
+    -- Fit the longest set of caps to the user's UI dimensions instead of
+    -- overflowing the screen or requiring scrolling away from the item.
+    local scale=math.min(1,math.max(.25,(UIParent:GetHeight()-24)/height),math.max(.25,(UIParent:GetWidth()-24)/570))
+    f:SetScale(scale)
+    f:ClearAllPoints()
+    f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5)
+    f:Show()
+end
+
+function UI:UpdateTradeTooltipMode(force)
+    local row=self.hoverRow
+    if not row then return end
+    if not row.result or not row:IsShown() then self:HideTradeTooltip(); return end
+    local shift=not not (IsShiftKeyDown and IsShiftKeyDown())
+    if not force and shift==self.hoverShift then return end
+    self.hoverShift=shift
+    if shift then
+        self.tradeTooltip:Hide()
+        self:ShowScoreTooltip(row)
+    else
+        if self.scoreTooltip then self.scoreTooltip:Hide() end
+        self.tradeTooltip:Show()
+    end
 end
 
 function UI:ShowTradeTooltip(row)
@@ -339,11 +478,14 @@ function UI:ShowTradeTooltip(row)
         or "Sales are estimated separately from live AH prices.")
     f:ClearAllPoints()
     f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5)
-    f:Show()
+    self.hoverRow=row
+    self:UpdateTradeTooltipMode(true)
 end
 
 function UI:HideTradeTooltip()
+    self.hoverRow,self.hoverShift=nil,nil
     if self.tradeTooltip then self.tradeTooltip:Hide() end
+    if self.scoreTooltip then self.scoreTooltip:Hide() end
 end
 
 function UI:Build()
@@ -566,13 +708,14 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.7-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.8-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
     self.page = 1
     local elapsed,watchElapsed = 0,0
     f:SetScript("OnUpdate", function(_, dt)
+        if UI.hoverRow then UI:UpdateTradeTooltipMode() end
         elapsed = elapsed + dt
         watchElapsed=watchElapsed+dt
         if elapsed >= 1 then elapsed = 0; UI:UpdateScanButton() end

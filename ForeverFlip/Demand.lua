@@ -70,10 +70,24 @@ function D:QuantityLimit(d,levels,qty,sell,held)
     return limit,reason,position
 end
 local function clamp(n) return math.max(0,math.min(1,n)) end
+-- The score explanation is produced by the actual scoring pass, not a
+-- second approximation in the UI. Caps report their incremental effect
+-- on the running integer score, including active caps with zero effect.
+local function applyCap(trace,maxScore,reason)
+    local before=trace.final
+    trace.final=math.min(before,maxScore)
+    trace.caps[#trace.caps+1]={max=maxScore,reason=reason,lost=before-trace.final}
+end
+local function component(label,max,ratio,detail)
+    return {label=label,max=max,points=max*ratio,detail=detail}
+end
 -- Risk-first, deliberately not a sale probability. Do not reward large paper
 -- profits: use realistic margin buffer, demand and evidence quality instead.
 function D:SafetyScore(op,item,d,now)
-    if d.daily==0 then return 0,"No recent sales detected." end
+    if d.daily==0 then
+        local reason="No recent sales detected."
+        return 0,reason,{kind="zero",final=0,reason=reason}
+    end
     local qty=math.max(1,op.units)
     local costEach=op.cost/qty
     local average=d.avg
@@ -101,9 +115,23 @@ function D:SafetyScore(op,item,d,now)
     local coverage=clamp(d.hours/24)
     local evidence=.35*coverage+.35*sampleEvidence+.20*confirmed+.10*(1-clamp(d.age/86400))
     local capital=op.fundShare and clamp(1-op.fundShare) or .65
-    local score=math.floor(100*(.35*liquidity+.25*cushion+.20*priceEvidence+.15*evidence+.05*capital)+.5)
+    local raw=100*(.35*liquidity+.25*cushion+.20*priceEvidence+.15*evidence+.05*capital)
+    local score=math.floor(raw+.5)
+    local trace={kind="scored",raw=raw,base=score,final=score,caps={},components={
+        component("Selling speed & competition",35,liquidity,string.format("%g/day | %g buy + 25%% of %g rivals | %.2fd",d.daily,qty,math.max(0,nearby-qty),days)),
+        component("Profit margin buffer",25,cushion,string.format("%.2f%% net margin on cost | 18%% earns full points",buffer*100)),
+        component("Price vs recent sales",9,priceFit,average and string.format("%.1f%% of average | 3x premium penalty",100*op.sell/average) or "No average sale price | 30% fallback"),
+        component("Price stability & history",5,stable*localEvidence,string.format("%s | %d/5 scans | %.1f/6h",e.spread and string.format("%.1f%% spread",100*e.spread) or "No spread (35% fallback)",e.count or 0,(e.span or 0)/3600)),
+        component("Higher price tier support",6,backing,string.format("%g available / %g needed",op.support or 0,math.max(2,qty))),
+        component("Sales data coverage",5.25,coverage,string.format("%.1f / 24 hours observed",d.hours)),
+        component("Number of observed sales",5.25,sampleEvidence,string.format("%g units | 15 earns full points",d.sold)),
+        component("Confirmed sale share",3,confirmed,d.sure and string.format("%g of %g units confirmed",d.sure,d.sold) or "No confirmed sale count"),
+        component("Sales data freshness",1.5,1-clamp(d.age/86400),string.format("%.1fh old | 24h = no points",d.age/3600)),
+        component("Share of available gold",5,capital,op.fundShare and string.format("%.1f%% of available gold spent",100*op.fundShare) or "Available gold unknown | 65% fallback"),
+    }}
     local cap,reason=100,nil
     local function limit(n,why)
+        applyCap(trace,n,why)
         if n<cap then cap,reason=n,why end
     end
     if not average then limit(49,"Missing recent sale price.") end
@@ -128,7 +156,7 @@ function D:SafetyScore(op,item,d,now)
     end
     if op.fundShare and op.fundShare>.75 then limit(59,"This purchase ties up most of your gold.")
     elseif op.fundShare and op.fundShare>.5 then limit(79,"This purchase ties up over half your gold.") end
-    score=math.min(score,cap)
+    score=trace.final
     if score>=80 then reason="Strong demand, realistic price and good sales evidence."
     elseif not reason then
         if score>=65 then reason="Useful sales evidence and a reasonable price buffer."
@@ -136,18 +164,24 @@ function D:SafetyScore(op,item,d,now)
         elseif cushion<.5 then reason="A smaller price drop could erase the estimated profit."
         else reason="Market evidence is useful but not conclusive." end
     end
-    return score,reason
+    return score,reason,trace
 end
 function D:Enrich(op,item,key,now)
     local d,why=self:Lookup(op.id,op.category,key,now)
     op.demand,op.demandState=d,why
-    op.flipScore,op.scoreReason=nil,nil
+    op.flipScore,op.scoreReason,op.scoreBreakdown,op.soldPerDay=nil,nil,nil,nil
     if not d then
         if op.overLimit then op.scoreReason=op.smartReason end
+        local _,_,hint=self.Presentation(op)
+        op.scoreBreakdown={kind="unknown",reason=hint,note=op.overLimit and op.smartReason or nil}
         return
     end
     op.soldPerDay=d.daily
-    if d.daily==0 then d.label="No sales"; op.flipScore=0; op.scoreReason="No recent sales detected."; return end
+    if d.daily==0 then
+        d.label="No sales"
+        op.flipScore,op.scoreReason,op.scoreBreakdown=self:SafetyScore(op,item,d,now)
+        return
+    end
     local competing=0
     for price,qty in pairs(item.levels or {}) do
         if price<=op.sell then competing=competing+qty end
@@ -156,12 +190,14 @@ function D:Enrich(op,item,key,now)
     d.marketHours=(op.units+competing)/d.daily*24
     d.priceRisk=d.avg and op.sell>d.avg*1.25 or false
     d.label=d.priceRisk and "Price risk" or (d.marketHours<=6 and "Fast" or (d.marketHours<=24 and "Medium" or "Slow"))
-    op.flipScore,op.scoreReason=self:SafetyScore(op,item,d,now)
+    op.flipScore,op.scoreReason,op.scoreBreakdown=self:SafetyScore(op,item,d,now)
     if op.overLimit then
         -- Never let an oversized speculative purchase rank with the
         -- recommended positions, even if its paper profit is large.
-        op.flipScore=math.min(op.flipScore,39)
-        op.scoreReason=op.smartReason or "Quantity exceeds the recommended amount."
+        local reason=op.smartReason or "Quantity exceeds the recommended amount."
+        applyCap(op.scoreBreakdown,39,reason..(op.smartLimit and string.format(" (%g vs %g recommended)",op.units,op.smartLimit) or ""))
+        op.flipScore=op.scoreBreakdown.final
+        op.scoreReason=reason
     end
     if d.priceRisk then d.marketHours=nil end
 end

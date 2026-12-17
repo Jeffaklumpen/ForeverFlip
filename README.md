@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.7.7-alpha — budget and profit filters no longer hide opportunities solely because of the recommended quantity; high-risk purchases require explicit review.** All purchases require native WoW confirmation. No background purchases.
+**Version 0.7.8-alpha — hold Shift over a Discover item to view the exact scoring contributions and active risk-cap deductions.** All purchases require native WoW confirmation. No background purchases.
 
 
 ## My Flips
@@ -22,6 +22,10 @@ An experimental Auction House flip finder for World of Warcraft: Forever, coveri
 4. Repeat the updater when needed (at most once per hour; data older than 24h is not used). It replaces only the external dataset for the selected market, not your scans or flip ledger. Switching markets requires updating for the new market. Normal/PvP EU/US are supported; RP mapping is not confirmed, so external demand is disabled there.
 
 External data: [auctionhouse.tk.gg/data](https://auctionhouse.tk.gg/data/). The public API compares hourly auction snapshots; sales are a mix of inferred and confirmed units, and non-commodity sales are inferred only. The addon requires at least 18 hours of comparable observations, extrapolates units to 24h, and distinguishes missing data from zero observed sales. Gear variants are not scored. Market time is an illustrative volume-based estimate, not the expected time of an individual sale, and is omitted when suggested price materially exceeds recent estimated sale price. The safety score is a relative heuristic, not a probability. It weighs volume relative to the intended purchase and near-price competition (35%), conservative profit buffer after AH fee (25%), recent price fit, local asking-price stability and comparable supply (20%), quality and freshness of sales evidence (15%), and gold committed (5%). Explicit caps prevent high scores for unrealistic prices, unconfirmed/non-commodity evidence, stale scans, low turnover, volatile prices or very large purchases. A large theoretical profit alone cannot improve the score. Unknown sales data is sorted after scored items. This data does not supply or override live purchase prices.
+
+## Score breakdown (Shift)
+
+Hover over a Discover item for the usual compact tooltip. Hold **Shift** without moving the mouse to replace it with a detailed score breakdown; release Shift to return to the overview. The detailed view is generated from the same calculation as the displayed score, not a separately estimated explanation. Each of the ten weighted factors shows points earned, its maximum, points not earned, and the inputs used. The base score is shown before and after rounding, followed by every active risk cap, its maximum permitted score, and the actual additional integer deduction in evaluation order. A cap shows zero deduction when another factor or cap has already reduced the score below it. The advisory quantity cap is included. Missing sales data is explicitly unknown; zero observed sales use the existing zero-score rule rather than fabricated factor values. Fractions are displayed to two decimal places. The scoring formula and trading behavior are unchanged.
 
 ## Smart buy quantities
 
@@ -109,6 +113,7 @@ Mocked targeted query state machine: `lua5.1 tests/targeted_test.lua`.
 Mocked native purchase handoff and ledger guard: `lua5.1 tests/trading_test.lua`.
 Mocked paid-sale mailbox matching and deduplication: `lua5.1 tests/mail_test.lua`.
 Demand and estimated resale price ceilings: `lua5.1 tests/demand_test.lua`.
+Exact scores and risk deductions: `lua5.1 tests/score_breakdown_test.lua`.
 Position sizing and market watch: `lua5.1 tests/smart_watch_test.lua`.
 These tests also run with texlua (Lua 5.3). The mocks cover multi-category selection, sorting, filters, the custom tooltip, separate scan buttons, launcher positioning/visibility, browse pagination, category-scoped queries, complete item/commodity price levels and cancellation, shrinking or growing quantities, budget bounds, live stock on rejection, native selection/total verification, quote cancellation, absence of protected purchase calls, duplicate/unrelated purchase events, partial sales, linked cancellations and realized P/L. They do not reproduce the live client, actual rendering, OneForAll internals or server throttling.
 

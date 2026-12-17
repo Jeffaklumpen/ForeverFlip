@@ -70,6 +70,8 @@ UISpecialFrames={}
 local now=100000
 function time() return now end
 function GetTime() return 200 end
+local shiftDown=false
+function IsShiftKeyDown() return shiftDown end
 function GetMoney() return 1000000 end
 
 local FF={}
@@ -136,8 +138,46 @@ assert(U.tradeTooltip.activity:GetText()=="~1")
 assert(U.tradeTooltip.avg:GetText()=="1s 10c")
 assert(U.tradeTooltip.stockLimit:GetText()=="1 units")
 assert(U.tradeTooltip.score:GetText():find(U.rows[1].scoreLabel:GetText()))
+local hovered=U.rows[1].result
+local t=hovered.scoreBreakdown
+shiftDown=true; U.frame:Run("OnUpdate",.01)
+assert(not U.tradeTooltip:IsShown() and U.scoreTooltip:IsShown())
+assert(U.scoreTooltip.total:GetText():find(hovered.flipScore.."/100",1,true))
+assert(U.scoreTooltip.calculation:GetText():find(tostring(t.base).." rounded",1,true))
+for i,part in ipairs(t.components) do
+    assert(U.scoreTooltip.parts[i].name:GetText()==part.label)
+    assert(U.scoreTooltip.parts[i].points:GetText()==string.format("%.2f / %g",part.points,part.max))
+end
+for i,cap in ipairs(t.caps) do
+    assert(U.scoreTooltip.caps[i].limit:GetText()==cap.max.."/100")
+    assert(U.scoreTooltip.caps[i].loss:GetText()==(cap.lost>0 and ("-"..cap.lost) or "0"))
+end
+shiftDown=false; U.frame:Run("OnUpdate",.01)
+assert(U.tradeTooltip:IsShown() and not U.scoreTooltip:IsShown())
+-- Holding Shift before entering also opens the detail tooltip; leaving
+-- or hiding the main window clears the hover state.
 U.rows[1]:Run("OnLeave")
-assert(not U.tradeTooltip:IsShown())
+shiftDown=true; U.rows[1]:Run("OnEnter")
+assert(U.scoreTooltip:IsShown() and not U.tradeTooltip:IsShown())
+U.rows[1]:Run("OnLeave")
+assert(not U.tradeTooltip:IsShown() and not U.scoreTooltip:IsShown() and not U.hoverRow)
+-- Unknown and zero sales use explanatory messages instead of fake factors.
+local mock={}
+for k,v in pairs(hovered) do mock[k]=v end
+mock.id=99999
+FF.Demand:Enrich(mock,{levels={}},FF.marketKey,time())
+U.rows[1].result=mock; U.rows[1]:Run("OnEnter")
+assert(U.scoreTooltip:IsShown() and not U.scoreTooltip.factors:IsShown() and U.scoreTooltip.notice:IsShown())
+assert(U.scoreTooltip.total:GetText():find("Unknown",1,true))
+mock.id=2; local savedDemand=FF.DemandImport.items[2]
+FF.DemandImport.items[2]={sold=0,hours=24,avg=110}
+FF.Demand:Enrich(mock,{levels={}},FF.marketKey,time())
+U:ShowTradeTooltip(U.rows[1])
+assert(U.scoreTooltip.total:GetText():find("0/100",1,true))
+assert(U.scoreTooltip.calculation:GetText():find("sets Score to 0",1,true))
+FF.DemandImport.items[2]=savedDemand
+U.rows[1]:Run("OnLeave"); U.rows[1].result=hovered; shiftDown=false
+assert(not U.tradeTooltip:IsShown() and not U.scoreTooltip:IsShown())
 U.rows[1].reviewButton:Run("OnClick")
 assert(U.reviewPanel:IsShown() and FF.Buy.op.id==2 and U.rows[1].reviewButton.ffSelected)
 FF.Buy.observation={available=72,availableCost=7200,budget=5000}
