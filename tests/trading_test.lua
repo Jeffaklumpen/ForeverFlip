@@ -22,7 +22,16 @@ local rows={{qty=4,total=400},{qty=30,total=6000}}
 local plan=T.Plan(op,rows,FF.settings,100000)
 assert(plan.qty==4 and plan.cost==400 and plan.sell==199 and plan.net>0)
 assert(not T.Plan(op,{{qty=30,total=6000}},FF.settings,100000)) -- vanished
-assert(not T.Plan(op,{{qty=11,total=1100},{qty=30,total=6000}},FF.settings,100000)) -- new wall
+local grown,_,seen=T.Plan(op,{{qty=11,total=1100},{qty=30,total=6000}},FF.settings,100000)
+assert(grown.qty==11 and grown.cost==1100 and seen.available==11) -- affordable expanded tier
+local blocked,why,obs=T.Plan(op,{{qty=11,total=1100},{qty=30,total=6000}},{maxSpend=1000,minProfit=100,minROI=10},100000)
+assert(not blocked and why:find("max spend") and obs.available==11 and obs.availableCost==1100)
+assert(not T.Plan(op,{{qty=11,total=1100},{qty=30,total=6000}},FF.settings,1000)) -- not enough gold
+-- If a cheaper complete tier is profitable against the unbought tier, it
+-- can be selected within budget (never buy part of a same-price wall).
+local prefix,_,seen=T.Plan(op,{{qty=4,total=200},{qty=30,total=3000},{qty=30,total=6000}},
+    {maxSpend=500,minProfit=100,minROI=10},100000)
+assert(prefix.qty==4 and prefix.cost==200 and prefix.cap==50 and prefix.sell==99 and seen.available==34)
 assert(not T.Plan(op,{{qty=4,total=400},{qty=30,total=3150}},FF.settings,100000)) -- collapsed resale price
 assert(not T.Plan(op,{{qty=4,total=400,own=true},{qty=30,total=6000}},FF.settings,100000))
 local calls={}
@@ -165,4 +174,17 @@ liveQty=3;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
 assert(B.active.phase=="native" and selectedQty==3)
 liveQty=0;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
 assert(not B.active and selectedQty==0 and protectedCalls==0)
-print("Partial sales, shrinking handoff quantities, strict quote cancellation and blocked purchase API tests passed")
+-- A direct Buy click no longer loops when the affordable stock grows.
+liveQty=18;nextPrice=200;dialogVisible=false;mode="commodity"
+assert(B:Start(op,true));event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick();tick()
+assert(B.active.phase=="nativeSearch" and B.active.plan.qty==18)
+liveQty=15;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(B.active.phase=="native" and selectedQty==15 and selectedCost==1500)
+B:Cancel()
+FF.settings.maxSpend=1000
+liveQty=18
+assert(B:Start(op,true));event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(not B.active and B.observation.available==18 and B.message:find("max spend"))
+FF.settings.maxSpend=100000
+assert(protectedCalls==0)
+print("Expanded affordable stock, budget rejection, smaller complete tiers, live observation and protected API tests passed")

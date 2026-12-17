@@ -61,6 +61,7 @@ end
 function B:Start(op,direct)
     if self.active then self:Cancel() end
     self.nativeSummary=nil
+    self.observation=nil
     self.op=op
     if not op or not house() then self:End("Open the Auction House first."); return false end
     if FF:IsScanning() then self:End("Stop the scan before reviewing a purchase."); return false end
@@ -107,10 +108,13 @@ local function full(s)
     return C_AuctionHouse.HasFullItemSearchResults and C_AuctionHouse.HasFullItemSearchResults(s.key)
 end
 local function build(s)
+    B.observation=nil
     if not full(s) then return nil,"Live price results are incomplete. Review again." end
     local list=rows(s)
     if not list then return nil,"Incomplete live listings. Try again." end
-    return T.Plan(s.op,list,FF.settings,GetMoney())
+    local p,err,observation=T.Plan(s.op,list,FF.settings,GetMoney())
+    B.observation=observation
+    return p,err
 end
 local function nativeFrame(s)
     local h=house()
@@ -217,7 +221,9 @@ function B:Tick()
                 if not p then self:End(err); return end
                 if s.phase=="search" then
                     s.plan,s.phase,s.at=p,"review",now
-                    self.message=p.qty<s.op.units and "Fewer units remain. Plan updated to the profitable quantity." or "Live prices checked. Continue to the WoW buy panel."
+                    if p.qty~=s.op.units then
+                        self.message=string.format("Live quantity updated: %d to %d units.",s.op.units,p.qty)
+                    else self.message="Live prices checked. Continue to the WoW buy panel." end
                     notify()
                 else
                     local ok,msg=setNativeSelection(s,p)
@@ -227,7 +233,7 @@ function B:Tick()
                         return
                     end
                     s.phase,s.at,s.eventAt="native",now,nil
-                    self.message="Quantity prepared. Check WoW's total before you confirm."
+                    self.message=string.format("Prepared %d live units. Confirm only the exact WoW total.",self.nativeSummary.qty)
                     notify()
                     if FF.UI and FF.UI.ShowNativeGuard then FF.UI:ShowNativeGuard() end
                 end
@@ -296,7 +302,7 @@ frame:SetScript("OnEvent",function(_,event,a,b)
         -- on resale. Never approve a different quantity or more expensive quote.
         if not s.badQuote and p and plan and d.quantity==plan.qty and p.qty==plan.qty
             and type(a)=="number" and type(b)=="number" and a>0 and b>0
-            and a<=plan.cap and b==plan.cost and b==p.cost and b<=GetMoney()
+            and a<=math.min(plan.cap,p.cap) and b==plan.cost and b==p.cost and b<=GetMoney()
             and b<=FF.settings.maxSpend then
             s.quote={qty=plan.qty,total=b,at=GetTime()}
             B.message="Quote matches the verified plan. Confirm only this exact total in WoW."

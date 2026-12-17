@@ -88,6 +88,13 @@ local function divider(parent,x,y,w)
     t:SetColorTexture(0.55,0.43,0.21,0.76)
     return t
 end
+local function columnDivider(parent,x,y,height,header)
+    local t=parent:CreateTexture(nil,"ARTWORK",nil,2)
+    t:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y)
+    t:SetSize(header and 2 or 1,height)
+    t:SetColorTexture(.67,.54,.32,header and .72 or .42)
+    return t
+end
 local function artwork(parent,name,x,y,w,h,layer)
     local t=parent:CreateTexture(nil,layer or "ARTWORK")
     t:SetSize(w,h); t:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y);t:SetTexture(ART..name)
@@ -493,6 +500,9 @@ function UI:Build()
     }
     self.columns=columns
     local header=panel(tablePane,1,-1,759,44,C.surface,nil,"Card")
+    self.headerDividers={}
+    for j=2,#columns do self.headerDividers[#self.headerDividers+1]=columnDivider(header,columns[j].x-6,-5,34,true) end
+    self.headerDividers[#self.headerDividers+1]=columnDivider(header,675,-5,34,true)
     for _,col in ipairs(columns) do
         local current=col
         local h=CreateFrame("Button",nil,header)
@@ -514,14 +524,17 @@ function UI:Build()
         skin(row,"ButtonSelected",10,0.82);skinVisible(row,false)
         local hi=row:CreateTexture(nil,"HIGHLIGHT")
         hi:SetAllPoints();hi:SetColorTexture(unpack(C.hover))
-        divider(row,8,-51,741):SetColorTexture(.24,.29,.21,.65)
+        divider(row,8,-51,741):SetColorTexture(.45,.40,.28,.82)
+        row.dividers={}
+        for j=2,#columns do row.dividers[#row.dividers+1]=columnDivider(row,columns[j].x-7,-3,46,false) end
+        row.dividers[#row.dividers+1]=columnDivider(row,674,-3,46,false)
         local iconFrame=artwork(row,"ButtonDark",8,-5,43,43)
         row.icon=row:CreateTexture(nil,"ARTWORK",nil,1)
         row.icon:SetSize(37,37)
         row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",11,-8)
         row.icon:SetTexCoord(.07,.93,.07,.93)
-        row.itemName=text(row,"",58,-8,166,15,C.text)
-        row.detail=text(row,"",58,-29,166,12,C.muted)
+        row.itemName=text(row,"",58,-8,161,15,C.text)
+        row.detail=text(row,"",58,-29,161,12,C.muted)
         row.cells={}
         for j=2,#columns do
             local col=columns[j]
@@ -553,7 +566,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.6.1-alpha",29,-810,260,14,C.muted)
+    text(f,"0.6.2-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -781,7 +794,7 @@ end)
 -- Compact purchase review: a row click NEVER spends gold. Explicit button
 -- clicks request the quote or purchase exactly the verified single stack.
 function UI:BuildReview(parent)
-    local p=panel(parent,1040,-166,305,510,C.surface,C.gold,"Ornate")
+    local p=panel(parent,1040,-166,305,575,C.surface,C.gold,"Ornate")
     self.reviewPanel=p
     p:EnableMouse(true)
     text(p,"Review purchase",17,-16,247,21,C.goldBright,"LEFT",true)
@@ -795,21 +808,23 @@ function UI:BuildReview(parent)
     self.reviewName:SetWordWrap(true);self.reviewName:SetHeight(43)
     self.reviewMeta=text(p,"",81,-112,205,13,C.muted)
     divider(p,17,-137,271)
-    self.reviewQty=tooltipValue(p,"Available quantity",-154)
-    divider(p,17,-184,271):SetColorTexture(.38,.34,.23,.55)
-    self.reviewCap=tooltipValue(p,"Max unit price",-193)
-    divider(p,17,-223,271):SetColorTexture(.38,.34,.23,.55)
-    self.reviewCost=tooltipValue(p,"Total cost",-232)
-    divider(p,17,-262,271):SetColorTexture(.38,.34,.23,.55)
-    self.reviewSell=tooltipValue(p,"Suggested sell each",-271)
-    divider(p,17,-301,271):SetColorTexture(.38,.34,.23,.55)
-    self.reviewNet=tooltipValue(p,"Estimated profit",-310,C.green)
-    divider(p,17,-344,271)
-    self.reviewStatus=text(p,"",17,-357,271,14,C.muted)
-    self.reviewStatus:SetWordWrap(true);self.reviewStatus:SetHeight(38)
-    self.reviewNote=text(p,"",17,-399,271,13,C.muted)
+    self.reviewQty=tooltipValue(p,"At scan price",-150)
+    divider(p,17,-180,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewBuyQty=tooltipValue(p,"Buy quantity",-189,C.goldBright)
+    divider(p,17,-219,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewCap=tooltipValue(p,"Max unit price",-228)
+    divider(p,17,-258,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewCost=tooltipValue(p,"Total cost",-267)
+    divider(p,17,-297,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewSell=tooltipValue(p,"Suggested sell each",-306)
+    divider(p,17,-336,271):SetColorTexture(.38,.34,.23,.55)
+    self.reviewNet=tooltipValue(p,"Estimated profit",-345,C.green)
+    divider(p,17,-379,271)
+    self.reviewStatus=text(p,"",17,-390,271,15,C.muted)
+    self.reviewStatus:SetWordWrap(true);self.reviewStatus:SetHeight(59)
+    self.reviewNote=text(p,"",17,-453,271,13,C.muted)
     self.reviewNote:SetWordWrap(true);self.reviewNote:SetHeight(52)
-    self.reviewAction=button(p,"Check live prices",17,-453,271,44,function()
+    self.reviewAction=button(p,"Check live prices",17,-514,271,44,function()
         if not FF.Buy then return end
         if FF.Buy.active then FF.Buy:Action()
         elseif UI.reviewOp then FF.Buy:Start(UI.reviewOp) end
@@ -841,7 +856,7 @@ function UI:RefreshReview()
         self.reviewName:SetText("Select an item")
         self.reviewMeta:SetText("")
         self.reviewIconFrame:Hide();self.reviewIcon:Hide()
-        self.reviewQty:SetText("-");self.reviewCap:SetText("-");self.reviewCost:SetText("-")
+        self.reviewQty:SetText("-");self.reviewBuyQty:SetText("-");self.reviewCap:SetText("-");self.reviewCost:SetText("-")
         self.reviewSell:SetText("-");self.reviewNet:SetText("-")
         self.reviewStatus:SetText("Click a row to review, or Buy to prepare the native purchase.")
         self.reviewStatus:SetTextColor(unpack(C.muted))
@@ -854,11 +869,13 @@ function UI:RefreshReview()
     self.reviewMeta:SetText((op.category or "").."  |  "..(op.historyBased and "Price history" or "Early estimate"))
     self.reviewIcon:SetTexture(icon);self.reviewIconFrame:Show();self.reviewIcon:Show()
     self.reviewStatus:SetText(b.message or "")
-    self.reviewStatus:SetTextColor(unpack(s and s.phase=="review" and C.green or C.muted))
+    self.reviewStatus:SetTextColor(unpack(s and s.phase=="review" and C.green or (not s and b.observation and {1,.56,.42,1} or C.muted)))
     local p=s and s.plan
     local q=s and s.quote
-    self.reviewQty:SetText(p and (p.qty.." units") or "-")
-    self.reviewCap:SetText(money(op.buy))
+    local observation=b.op and b.op.id==op.id and b.observation
+    self.reviewQty:SetText(observation and (observation.available.." units") or (s and "Checking..." or "Unavailable"))
+    self.reviewBuyQty:SetText(p and (p.qty.." units") or (observation and "0" or "-"))
+    self.reviewCap:SetText(money(p and p.cap or op.buy))
     self.reviewCost:SetText(p and money(q and q.total or p.cost) or "-")
     self.reviewSell:SetText(p and money(p.sell) or "-")
     self.reviewNet:SetText(p and ("+"..money(q and p.proceeds-q.total or p.net)) or "-")
@@ -874,7 +891,9 @@ function UI:RefreshReview()
         self.reviewAction:SetText("Waiting...")
         self.reviewAction:Disable()
     else
-        self.reviewNote:SetText("WoW requires its own purchase confirmation.")
+        if observation then
+            self.reviewNote:SetText("Live stock: "..money(observation.availableCost).." at scan price. Budget: "..money(observation.budget)..".")
+        else self.reviewNote:SetText("WoW requires its own purchase confirmation.") end
         self.reviewAction:SetText("Check live prices again")
         self.reviewAction:Enable()
     end

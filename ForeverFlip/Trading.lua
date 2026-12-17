@@ -6,48 +6,79 @@ FF.Trading=T
 
 local function positive(n) return type(n)=="number" and n>0 and n%1==0 end
 
--- A live price book may have changed since scanning. Never increase the
--- original unit cap, quantity cap, budget, or assumed resale price.
+-- Rebuild the live plan from complete price tiers. The old scan's price
+-- ceiling and resale estimate are hard caps, but quantity and spend are
+-- governed by current supply, the player's current max-spend filter and gold.
+-- A cheap wall we cannot clear remains a competitor, not fictional profit.
 function T.Plan(op,rows,settings,funds)
     if not op or not positive(op.buy) or not positive(op.units) or not positive(op.sell) then return nil,"Invalid scan result." end
-    local qty,cost,nextPrice,support=0,0,nil,0
-    local selected={}
+    local budget=math.max(0,math.min(settings.maxSpend or 100000,funds or 0))
+    local observation={available=0,availableCost=0,cap=op.buy,budget=budget}
+    local tiers,prices={},{}
+    local function fail(message) return nil,message,observation end
     for _,r in ipairs(rows) do
         if not positive(r.qty) or not positive(r.total) then return nil,"Incomplete live price data." end
         local unit=math.ceil(r.total/r.qty)
-        if unit<=op.buy then
-            if r.own then return nil,"Your own auction is at the buy price." end
-            qty,cost=qty+r.qty,cost+r.total
-            if r.id then selected[#selected+1]={id=r.id,qty=r.qty,total=r.total,unit=unit} end
-        elseif not r.own then
-            if not nextPrice or unit<nextPrice then nextPrice,support=unit,r.qty
-            elseif unit==nextPrice then support=support+r.qty end
+        if not tiers[unit] then
+            tiers[unit]={qty=0,cost=0,own=0,other=0,stacks={}}
+            prices[#prices+1]=unit
         end
+        local t=tiers[unit]
+        t.qty,t.cost=t.qty+r.qty,t.cost+r.total
+        if r.own then t.own=t.own+r.qty else
+            t.other=t.other+r.qty
+            if unit<=op.buy then
+                observation.available=observation.available+r.qty
+                observation.availableCost=observation.availableCost+r.total
+            end
+        end
+        if r.id then t.stacks[#t.stacks+1]={id=r.id,qty=r.qty,total=r.total,unit=unit} end
     end
-    if qty==0 then return nil,"The profitable listings are gone." end
-    -- Buying a fraction of a larger cheap price wall would undermine resale.
-    if qty>op.units then return nil,"More cheap stock appeared. Rescan before purchasing." end
-    local budget=math.min(settings.maxSpend or 100000,funds or 0,op.cost or op.buy*op.units)
-    if cost>budget then return nil,"Current stock exceeds the original budget." end
-    if not nextPrice then return nil,"No live comparison price remains." end
-    local sell=math.min(op.sell,nextPrice-1)
-    if not op.historyBased and (sell>op.buy*2 or support<math.max(2,math.ceil(qty*0.25))) then
-        return nil,"The live comparison price is too weak."
+    if observation.available==0 then return fail("No buyable stock remains at the scan price.") end
+    table.sort(prices)
+    local qty,cost=0,0
+    local selected,best={},nil
+    local stopped
+    for i,unit in ipairs(prices) do
+        if unit>op.buy then break end
+        local t=tiers[unit]
+        if t.own>0 then stopped="Your own stock is at the buy price."; break end
+        if cost+t.cost>budget then
+            stopped="Cheap stock costs more than your max spend / gold."
+            break
+        end
+        qty,cost=qty+t.qty,cost+t.cost
+        for _,stack in ipairs(t.stacks) do selected[#selected+1]=stack end
+        local nextPrice=prices[i+1]
+        if nextPrice then
+            -- Every unbought auction, including our own, sets an upper bound
+            -- on the resale price; own listings do not count as market support.
+            local sell=math.min(op.sell,nextPrice-1)
+            local netEach=sell-math.ceil(sell*M.AH_FEE_PCT/100)
+            local proceeds=netEach*qty
+            local net=proceeds-cost
+            local roi=100*net/cost
+            local support=tiers[nextPrice].other
+            if netEach<=unit then stopped="The remaining listings leave no profitable price gap."
+            elseif not op.historyBased and (sell>prices[1]*2 or support<math.max(2,math.ceil(qty*0.25))) then
+                stopped="The live comparison price is too weak."
+            elseif net<(settings.minProfit or 1000) or roi<(settings.minROI or 20) then
+                stopped="Live stock no longer meets your profit filters."
+            else
+                if not best or net>best.net then
+                    local stacks={}
+                    for j,stack in ipairs(selected) do stacks[j]=stack end
+                    best={qty=qty,cost=cost,cap=unit,sell=sell,net=net,roi=roi,proceeds=proceeds,stacks=stacks}
+                end
+            end
+        else stopped="No live comparison price remains." end
     end
-    local netEach=sell-math.ceil(sell*M.AH_FEE_PCT/100)
-    -- A profitable average must never hide an individually unprofitable unit.
-    if netEach<=op.buy then return nil,"The resale estimate no longer clears the maximum unit price." end
-    local proceeds=netEach*qty
-    local net=proceeds-cost
-    local roi=100*net/cost
-    if net<=0 or net<(settings.minProfit or 1000) or roi<(settings.minROI or 20) then
-        return nil,"The remaining quantity no longer meets your profit filters."
-    end
-    table.sort(selected,function(a,b)
+    if not best then return fail(stopped or "No safe live purchase meets your filters.") end
+    table.sort(best.stacks,function(a,b)
         if a.unit~=b.unit then return a.unit<b.unit end
         return a.id<b.id
     end)
-    return {qty=qty,cost=cost,cap=op.buy,sell=sell,net=net,roi=roi,proceeds=proceeds,stacks=selected}
+    return best,nil,observation
 end
 
 -- Persistent data are per character. No inferred sale or failed purchase

@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.6.1-alpha — native Forever category filters, visible targeted-scan diagnostics and guarded native purchase handoff; in-game verification required.** No background or unattended purchases, auto-posting or auto-cancelling; all purchases require an explicit click. No external data connection or account credentials.
+**Version 0.6.2-alpha — live quantity re-planning within the user budget, visible live stock even on rejection, and clearer table dividers; in-game verification required.** No background or unattended purchases, auto-posting or auto-cancelling; all purchases require an explicit click. No external data connection or account credentials.
 
 ## Install on Windows
 
@@ -32,7 +32,7 @@ Exit WoW or log out normally first to save your settings. Replace the old addon 
 ## Buy a flip
 
 1. Open a regular faction auctioneer and stop any active scan. Click **Buy** on a candidate row to check complete live listings and prepare the native WoW buy panel. Clicking the row instead opens the optional review.
-2. ForeverFlip recalculates quantity, exact cost, price ceiling, comparison price and estimated margin. The original scan price, planned quantity, total cost, user budget and profit filters remain upper/lower bounds. If fewer cheap items remain (for example 37 becomes 23), the plan shrinks; if the next price collapses or a larger cheap price wall appears, the plan stops.
+2. ForeverFlip recalculates quantity, exact cost, price ceiling, comparison price and estimated margin. The original scan unit-price ceiling, sale estimate, current max spend, available gold and profit filters remain bounds. Quantity and total cost are recalculated from the complete live price book. If fewer cheap items remain (for example 37 becomes 23), the plan shrinks; if more cheap stock appears, the plan can grow within the current budget, with explicit confirmation in the native UI. It can select a cheaper complete tier if that is independently profitable against the first unbought price tier. If no complete profitable tier fits the budget, the plan stops and the review shows live units at/below the scan price and zero buy quantity.
 3. The native panel is opened and a second fresh item search performed. For commodities the addon fills the verified quantity through the native non-purchasing selection control and checks that the displayed total equals the plan. For indivisible item auctions it selects one exact verified stack, where supported. The small Buy check panel shows the exact expected quantity and cost.
 4. The player **must** use WoW's own Buy and confirmation controls. The 0.6.0 direct purchase call was blocked by the live Forever client (ADDON_ACTION_BLOCKED); this version never invokes StartCommoditiesPurchase, ConfirmCommoditiesPurchase or PlaceBid. It does not simulate clicks or bypass protection.
 5. The addon monitors matching commodity price quotes when the native dialog is open. If quantity or cost changes, it attempts to cancel the server reservation and warns the player to cancel the native dialog. If no profitable stock remains, it clears the prepared quantity when possible. The client can deny cancellation, and the addon cannot guarantee an atomic per-unit cap in the native UI: **never confirm a different quantity, higher total, or any quote marked unsafe**. Resale profit is an estimate, not guaranteed. Manual item buyouts require checking the exact stack and buyout.
@@ -77,7 +77,7 @@ Pure market calculations: `lua5.1 tests/market_test.lua` (from the repo root).
 Mocked UI and launcher wiring: `lua5.1 tests/ui_test.lua`.
 Mocked targeted query state machine: `lua5.1 tests/targeted_test.lua`.
 Mocked native purchase handoff and ledger guard: `lua5.1 tests/trading_test.lua`.
-These tests also run with texlua (Lua 5.3). The mocks cover multi-category selection, sorting, filters, the custom tooltip, separate scan buttons, launcher positioning/visibility, browse pagination, category-scoped queries, complete item/commodity price levels and cancellation, shrinking quantities, native selection/total verification, quote cancellation, absence of protected purchase calls, duplicate/unrelated purchase events, partial sales, linked cancellations and realized P/L. They do not reproduce the live client, actual rendering, OneForAll internals or server throttling.
+These tests also run with texlua (Lua 5.3). The mocks cover multi-category selection, sorting, filters, the custom tooltip, separate scan buttons, launcher positioning/visibility, browse pagination, category-scoped queries, complete item/commodity price levels and cancellation, shrinking or growing quantities, budget bounds, live stock on rejection, native selection/total verification, quote cancellation, absence of protected purchase calls, duplicate/unrelated purchase events, partial sales, linked cancellations and realized P/L. They do not reproduce the live client, actual rendering, OneForAll internals or server throttling.
 
 ## Original visual assets
 
