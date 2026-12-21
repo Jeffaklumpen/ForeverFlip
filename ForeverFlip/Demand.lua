@@ -19,6 +19,17 @@ function D:Status(key,now)
     local age=math.max(0,now-data.at)
     return string.format("Sales: %dh old | auctionhouse.tk.gg",math.floor(age/3600))
 end
+-- Raw snapshot counts only. Never scale partial coverage or divide sure24.
+function D:Confirmed(id,category,key,now)
+    if M.IsEquipment(category) then return end
+    local data=self:Data(key,now)
+    local r=data and data.items[id]
+    if not r or r.nc==1 or not number(r.hours) or r.hours<1 or r.hours>24
+        or not number(r.sold) or not number(r.sure) or r.sure%1~=0 or r.sure>r.sold then return end
+    local hour
+    if now-data.at<3600 and number(r.sure1) and r.sure1%1==0 and r.sure1<=r.sure then hour=r.sure1 end
+    return r.sure,hour,r.hours
+end
 function D:Lookup(id,category,key,now)
     if M.IsEquipment(category) then return nil,"Gear variants" end
     local data,why=self:Data(key,now)

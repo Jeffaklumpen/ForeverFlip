@@ -136,3 +136,20 @@ FF.DemandImport.items[1].sure=500
 FF.DemandImport.items[1].last=time()-7*3600
 D:Enrich(weak,{levels={[100]=1}},market,time())
 assert(D.Presentation(weak)=="Uncertain")
+
+do
+    local r={hours=20,sold=77,sure=50,sure1=9}
+    FF.DemandImport={schema=1,key=market,at=time(),items={[42]=r}}
+    local function read(age) return D:Confirmed(42,"Trade Goods",market,time()+age) end
+    local day,hour,coverage=read(3599)
+    assert(day==50 and hour==9 and coverage==20)
+    assert(select(2,read(3600))==nil and read(3600)==50)
+    r.sure1=0
+    assert(select(2,read(0))==0)
+    r.sure1=51
+    assert(select(2,read(0))==nil)
+    r.sure1=nil
+    assert(select(2,read(0))==nil)
+    r.nc=1
+    assert(read(0)==nil)
+end

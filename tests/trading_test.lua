@@ -494,3 +494,23 @@ assert(updates==3 and not FF.UI.lastPlan and B.observation.possibleSold==6)
 assert(B:Start(vop));advance(13);advance(13)
 assert(not B.active and updates==3)
 print("Live review notifications, quantity limit and early low-tier disappearance passed")
+
+do
+    FF.character={}
+    FF.marketKey="EU / Normal / Horde"
+    local p={itemID=55,qty=12,sales={},auctions={{id=77,qty=6,status="Listed"}}}
+    L:DB().lots[1]=p
+    local at=time()
+    assert(L:AuctionStatus(77,"Sold - record proceeds","owned"))
+    assert(L:AuctionStatus(77,"Sold - record proceeds","notification"))
+    assert(L:ReconcileAuction(p,77,100,0,2))
+    assert(L:RecordSale(p,1,100,0))
+    local day,hour=L:ObservedSales(55,at+3599)
+    assert(day==6 and hour==6)
+    assert(L:ReconcileAuction(p,77,200,0,4))
+    day,hour=L:ObservedSales(55,at+3600)
+    assert(day==6 and hour==0)
+    assert(L:ObservedSales(55,at+86400)==0)
+    FF.marketKey="US / Normal / Horde"
+    assert(L:ObservedSales(55,at)==0)
+end

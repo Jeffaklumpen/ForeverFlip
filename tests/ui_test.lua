@@ -124,6 +124,11 @@ U:Show()
 assert(U.frame:IsShown() and #U.results==2)
 assert(U.frame:GetWidth()==1360 and U.frame:GetHeight()==850)
 assert(U.frame.ffSkinStyle=="Outer")
+U.settingsTab:Run("OnEnter")
+assert(U.settingsTab:GetFrameLevel()>U.frame:GetFrameLevel() and #U.settingsTab.ffSkin==9)
+assert(U.settingsTab.ffSkinStyle=="ButtonSelected")
+U.settingsTab:Run("OnLeave")
+assert(U.settingsTab.ffSkinStyle~="ButtonSelected")
 assert(U.fullButton.ffSkinStyle=="ButtonGold" and #U.fullButton.ffSkin==9)
 U.fullButton:Run("OnMouseDown")
 assert(U.fullButton.ffPressed and U.fullButton.ffSkin[1].vertex[1]<0.8)
@@ -660,12 +665,12 @@ M.Add(reviewBook,1,"Copper",2,200,1,"Trade Goods")
 M.Add(reviewBook,1,"Copper",30,6000,1,"Trade Goods")
 now=now+1
 FF.DemandImport.at=now
-FF.DemandImport.items[1]={sold=240,hours=24,avg=200,sure=200}
+FF.DemandImport.items[1]={sold=240,hours=24,avg=200,sure=200,sure1=7}
 M.Record(FF.market,reviewBook,now,"all")
 U.budget:SetText("10g");U.profit:SetText("1c");U.maxQty:SetText("70")
 assert(U:Apply() and U.results[1].units==2)
 U.rows[1]:Run("OnEnter")
-assert(U.tradeTooltip.confirmed:GetText()=="200 in 24h" and U.tradeTooltip.hour:GetText()=="~10")
+assert(U.tradeTooltip.confirmed:GetText()=="200" and U.tradeTooltip.confirmedHour:GetText()=="7" and U.tradeTooltip.hour:GetText()=="~10")
 U.rows[1]:Run("OnLeave")
 local op=U.results[1]
 local live={{qty=70,total=7000},{qty=30,total=6000}}

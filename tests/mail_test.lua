@@ -95,6 +95,7 @@ now=now+7200
 inbox={{gross=27000,arrived=now-3600},{gross=28000,arrived=now-1800}}
 -- MAIL_SHOW can precede MailFrame showing.
 frames[2].event(nil,"MAIL_SHOW")
+assert(offline.sales[1].observedAt==now-3600 and offline2.sales[1].observedAt==now-1800)
 assert(offline.soldQty==1 and offline2.soldQty==1 and offline.proceeds==26105 and offline2.proceeds==27105)
 assert(#L:DB().owned.rows==0)
 inbox={}

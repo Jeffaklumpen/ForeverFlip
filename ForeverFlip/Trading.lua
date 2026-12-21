@@ -382,6 +382,36 @@ function L:Status(p)
     if p.soldQty and p.soldQty>0 then return "Part sold" end
     return "In stock"
 end
+-- Reconciliation moves units from a.qty into sales. Preserve the first
+-- observation time so collecting proceeds cannot restart either window.
+function L:ObservedSales(id,now)
+    local day,hour=0,0
+    local function count(at,qty,key)
+        if not at or not qty or qty<=0 or (key and key~=FF.marketKey) then return end
+        local age=now-at
+        if age<0 or age>=86400 then return end
+        day=day+qty
+        if age<3600 then hour=hour+qty end
+    end
+    local db=self:DB()
+    for _,p in ipairs(db and db.lots or {}) do
+        if p.itemID==id then
+            local byID={}
+            for _,a in ipairs(p.auctions or {}) do
+                byID[a.id]=a
+                if a.status=="Sold - record proceeds" then
+                    count(a.soldSeenAt or a.soldAt,a.qty,a.soldMarket)
+                end
+            end
+            for _,sale in ipairs(p.sales or {}) do
+                local a=byID[sale.auctionID]
+                local at=sale.observedAt or (sale.source=="mail" and a and (a.soldSeenAt or a.soldAt))
+                count(at,sale.qty,sale.market or (a and a.soldMarket))
+            end
+        end
+    end
+    return day,hour
+end
 function L:FindAuction(id)
     local d=self:DB()
     if not d then return end
@@ -435,6 +465,7 @@ function L:AuctionStatus(id,status,origin)
     if a.status=="Sold - record proceeds" and status~=a.status then return false end
     if status=="Sold - record proceeds" then
         a.soldSeenAt=a.soldSeenAt or time()
+        a.soldMarket=a.soldMarket or FF.marketKey
         if origin=="notification" then a.soldAt=a.soldAt or time() end
     end
     a.status=status
@@ -450,7 +481,10 @@ function L:ReconcileAuction(p,id,net,fee,qty)
     if found~=p or not a or (a.status~="Sold - record proceeds" and a.status~="Listed" and a.status~="Unknown - verify") then return false end
     qty=qty or a.qty
     if not positive(qty) or qty>a.qty or not self:RecordSale(p,qty,net,fee) then return false end
-    p.sales[#p.sales].auctionID=id
+    local sale=p.sales[#p.sales]
+    sale.auctionID=id
+    sale.observedAt=a.soldSeenAt or a.soldAt
+    sale.market=a.soldMarket or FF.marketKey
     a.originalQty=a.originalQty or a.qty
     a.qty=a.qty-qty
     if a.qty==0 then
