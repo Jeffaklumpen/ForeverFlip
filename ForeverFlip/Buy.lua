@@ -106,7 +106,10 @@ function B:ObserveCommodityConfirm(id,qty)
     if not q.pending then return end
     self.commodityRequest=q
     self.verifiedQuote=nil
-    if FF.UI then FF.UI.ledgerPage=1 end
+    if FF.UI then
+        FF.UI.ledgerPage=1
+        if FF.UI.ledgerScroll then FF.UI.ledgerScroll.offset=0 end
+    end
     notify()
 end
 function B:CheckPending()
@@ -472,7 +475,10 @@ for _,event in ipairs({"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","COMMODITY_PR
 frame:SetScript("OnEvent",function(_,event,a,b)
     local s=B.active
     if event=="COMMODITY_PURCHASED" or event=="AUCTION_HOUSE_PURCHASE_COMPLETED" then
-        if FF.UI then FF.UI.ledgerPage=1 end
+        if FF.UI then
+            FF.UI.ledgerPage=1
+            if FF.UI.ledgerScroll then FF.UI.ledgerScroll.offset=0 end
+        end
         if event=="COMMODITY_PURCHASED" and B.observedQuote and B.observedQuote.op.id==a then B.observedQuote=nil end
     end
     if event=="AUCTION_HOUSE_SHOW" then hookPurchases(); return end

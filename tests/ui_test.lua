@@ -62,6 +62,16 @@ for _,method in ipairs({
     "StartMoving","StopMovingOrSizing","SetColorTexture","SetTexCoord","RegisterEvent","SetNormalTexture",
     "SetHighlightTexture","SetShadowOffset","RegisterForClicks",
 }) do Frame[method]=function() end end
+function Frame:EnableMouseWheel(enabled) self.wheel=enabled end
+function Frame:SetOrientation(v) self.orientation=v end
+function Frame:SetValueStep(v) self.step=v end
+function Frame:SetObeyStepOnDrag(v) self.snap=v end
+function Frame:SetThumbTexture(t) self.thumb=t end
+function Frame:SetMinMaxValues(a,b) self.min,self.max=a,b end
+function Frame:SetValue(v)
+    v=math.min(self.max,math.max(self.min,v))
+    if self.value~=v then self.value=v; self:Run("OnValueChanged",v) end
+end
 local itemEvents
 function Frame:RegisterEvent(event)
     if event=="ITEM_DATA_LOAD_RESULT" then itemEvents=self end
@@ -128,7 +138,7 @@ assert(not U.bestPicks and FF.settings.sortKey=="flipScore")
 assert(U.reviewBuyQty:GetText()=="-")
 assert(U.countMetric:GetText()=="2")
 assert(U.rows[1].itemName:GetText()~="" and U.rows[1].icon.texture)
-assert(not U.categoryButtons and not U.scanButton and U.rows[1]:GetWidth()==1002)
+assert(not U.categoryButtons and not U.scanButton and U.rows[1]:GetWidth()==983)
 FF.settings.categories={Consumables=true}
 U:Refresh(true)
 assert(#U.results==2 and FF.settings.categories==nil)
@@ -535,7 +545,7 @@ assert(U.tradeTooltip.history:GetText():find("+70c net",1,true))
 U.rows[1]:Run("OnLeave")
 print("Realized profit badges, fees, undo, partial sales and reused rows passed")
 
--- A late item load must not reshuffle page two or start a cache reload loop.
+-- A late item load must not reshuffle the scrolled list or start a cache reload loop.
 FF.character={}; FF.market=M.NewMarket()
 FF.settings.sortKey="flipScore"; FF.settings.sortAscending=false
 local available,book,requests={},{},0
@@ -549,27 +559,76 @@ for id=201,210 do
 end
 now=now+1; M.Record(FF.market,book,now,"all"); U:Refresh(true)
 assert(#U.results==9 and M.vendorPending[210])
-U.nextButton:Run("OnClick")
-assert(U.page==2 and U.rows[1].result.id==208)
+U.rows[1]:Run("OnMouseWheel",-1)
+assert(U.page==1 and U.rows[1].result.id==203)
 available[208]=nil
 available[210]=500
 itemEvents:Run("OnEvent","ITEM_DATA_LOAD_RESULT",210,true)
 available[210]=nil
 local before=requests
 U.frame:Run("OnUpdate",2)
-assert(U.page==2 and U.rows[1].result.id==208 and #U.results==9)
-U.prevButton:Run("OnClick")
+assert(U.page==1 and U.rows[1].result.id==203 and #U.results==9)
+U.rows[1]:Run("OnMouseWheel",1)
 U.frame:Run("OnUpdate",2)
 assert(#U.results==10 and U.rows[1].result.id==210 and not U.vendorDirty)
-U.nextButton:Run("OnClick")
-assert(U.rows[2].result.id==208 and U.rows[2].result.vendor)
+U.rows[1]:Run("OnMouseWheel",-1)
+assert(U.rows[6].result.id==208 and U.rows[6].result.vendor)
 assert(requests==before)
 U:Refresh(false)
 assert(#U.results==10)
 available[208]=0
 itemEvents:Run("OnEvent","ITEM_DATA_LOAD_RESULT",208,true)
-U.prevButton:Run("OnClick"); U.frame:Run("OnUpdate",2)
+U.rows[1]:Run("OnMouseWheel",1); U.frame:Run("OnUpdate",2)
 assert(#U.results==9)
 now=now+1; M.Record(FF.market,book,now,"all"); U:Refresh(true)
 assert(#U.results==8)
 print("Stable vendor paging, late load, temporary eviction, zero price and fresh snapshot passed")
+
+-- Cross both 50-entry boundaries, hover, drag and select a recycled row.
+local many={}
+for id=301,403 do
+    M.Add(many,id,"Test "..id,1,100,123,"Trade Goods")
+    available[id]=200
+    ledger:ConfirmedPurchase({id=id,name="Test "..id},1,100,"item")
+end
+now=now+1; M.Record(FF.market,many,now,"all"); U:Refresh(true)
+assert(U.pageLabel:GetText()=="1 / 3" and not U.prevButton:IsEnabled())
+assert(U.discoverScroll:IsShown() and U.discoverScroll.limit==43)
+U.rows[1]:Run("OnEnter")
+U.rows[1]:Run("OnMouseWheel",-1)
+assert(U.rows[1].result.id==304 and U.tradeTooltip.itemName:GetText()=="Test 304")
+U.rows[1]:Run("OnLeave")
+U.rows[1].reviewButton:Run("OnMouseWheel",-1)
+assert(U.rows[1].result.id==307)
+U.discoverScroll:SetValue(43)
+assert(U.rows[7].result.id==350)
+U.nextButton:Run("OnClick")
+assert(U.rows[1].result.id==351 and U.pageLabel:GetText()=="2 / 3")
+U.discoverScroll:SetValue(43)
+assert(U.rows[7].result.id==400)
+U.nextButton:Run("OnClick")
+assert(U.rows[1].result.id==401 and not U.rows[4]:IsShown() and not U.discoverScroll:IsShown())
+assert(not U.nextButton:IsEnabled() and U.pageLabel:GetText()=="3 / 3")
+U.prevButton:Run("OnClick")
+U:SortBy("name")
+assert(U.page==1 and U.discoverScroll.offset==0)
+U:SwitchTab("ledger")
+assert(U.ledgerPageLabel:GetText()=="1 / 3" and not U.ledgerPrev:IsEnabled())
+U.ledgerRows[1]:Run("OnMouseWheel",-1)
+assert(U.ledgerRows[1].lot==U.ledgerEntries[4].p)
+U.ledgerScroll:SetValue(43)
+assert(U.ledgerRows[7].lot==U.ledgerEntries[50].p)
+U.ledgerNext:Run("OnClick")
+assert(U.ledgerRows[1].lot==U.ledgerEntries[51].p and U.ledgerScroll.offset==0)
+U.ledgerRows[2]:Run("OnMouseWheel",-1)
+U.ledgerRows[2]:Run("OnClick")
+assert(U.ledgerSelected==U.ledgerEntries[55].p)
+U.ledgerDetail:Hide()
+U:RefreshLedger()
+assert(U.ledgerScroll.offset==3)
+U.ledgerNext:Run("OnClick")
+assert(not U.ledgerScroll:IsShown() and not U.ledgerNext:IsEnabled() and not U.ledgerRows[4]:IsShown())
+FF.character={}
+U:RefreshLedger()
+assert(U.ledgerPageLabel:GetText()=="1 / 1" and not U.ledgerRows[1]:IsShown())
+print("Scrolling, page boundaries, hover, ledger selections and page clamping passed")

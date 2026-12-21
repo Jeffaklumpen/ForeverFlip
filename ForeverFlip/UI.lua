@@ -512,6 +512,68 @@ function UI:HideTradeTooltip()
     if self.scoreTooltip then self.scoreTooltip:Hide() end
 end
 
+-- Only rebind the seven visible rows while scrolling a 50-entry page.
+local PAGE_SIZE,VISIBLE=50,7
+local function listScroll(parent,x,y,height,rows,render)
+    local bar=CreateFrame("Slider",nil,parent)
+    bar:SetSize(14,height)
+    bar:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y)
+    bar:SetOrientation("VERTICAL")
+    bar:SetValueStep(1)
+    if bar.SetObeyStepOnDrag then bar:SetObeyStepOnDrag(true) end
+    local track=bar:CreateTexture(nil,"BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(unpack(C.field))
+    local thumb=bar:CreateTexture(nil,"ARTWORK")
+    thumb:SetColorTexture(unpack(C.gold))
+    thumb:SetSize(10,48)
+    bar:SetThumbTexture(thumb)
+    bar.offset,bar.limit=0,0
+    local function move(value)
+        if bar.syncing then return end
+        local offset=math.max(0,math.min(bar.limit,math.floor(value+.5)))
+        if offset==bar.offset then return end
+        bar.offset=offset
+        local hover=UI.hoverRow
+        render()
+        if hover and rows==UI.rows and hover.result and hover:IsShown() then UI:ShowTradeTooltip(hover) end
+    end
+    bar:SetScript("OnValueChanged",function(_,value) move(value) end)
+    local function wheel(_,delta) move(bar.offset-delta*3) end
+    local function bind(frame)
+        frame:EnableMouseWheel(true)
+        frame:SetScript("OnMouseWheel",wheel)
+    end
+    bind(parent); bind(bar)
+    for _,row in ipairs(rows) do
+        bind(row)
+        if row.reviewButton then bind(row.reviewButton) end
+    end
+    function bar:Window(count,page,label,prev,nextButton)
+        local pages=math.max(1,math.ceil(count/PAGE_SIZE))
+        page=math.max(1,math.min(page or 1,pages))
+        if self.page~=page then self.offset=0 end
+        self.page=page
+        local start=(page-1)*PAGE_SIZE
+        local length=math.min(PAGE_SIZE,count-start)
+        self.limit=math.max(0,length-VISIBLE)
+        self.offset=math.min(self.offset,self.limit)
+        self.syncing=true
+        self:SetMinMaxValues(0,math.max(1,self.limit))
+        self:SetValue(self.offset)
+        self.syncing=nil
+        if self.limit>0 then
+            thumb:SetHeight(math.floor(height*VISIBLE/length))
+            self:Show()
+        else self:Hide() end
+        label:SetText(page.." / "..pages)
+        if page>1 then prev:Enable() else prev:Disable() end
+        if page<pages then nextButton:Enable() else nextButton:Disable() end
+        return page,pages,start+self.offset
+    end
+    return bar
+end
+
 function UI:Build()
     if self.frame then return end
     local f = CreateFrame("Frame", "ForeverFlipWindow", UIParent, "BackdropTemplate")
@@ -635,16 +697,16 @@ function UI:Build()
         current.button=h
     end
     self.rows={}
-    for i=1,7 do
+    for i=1,VISIBLE do
         local row=CreateFrame("Button",nil,tablePane)
         row:SetPoint("TOPLEFT",tablePane,"TOPLEFT",2,-47-(i-1)*54)
-        row:SetSize(1002,52)
+        row:SetSize(983,52)
         local bg=row:CreateTexture(nil,"BACKGROUND",nil,0)
         bg:SetAllPoints();bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
         skin(row,"ButtonSelected",10,0.82);skinVisible(row,false)
         local hi=row:CreateTexture(nil,"HIGHLIGHT")
         hi:SetAllPoints();hi:SetColorTexture(unpack(C.hover))
-        divider(row,8,-51,986):SetColorTexture(.24,.29,.21,.65)
+        divider(row,8,-51,967):SetColorTexture(.24,.29,.21,.65)
         local iconFrame=artwork(row,"ButtonDark",8,-5,43,43)
         row.icon=row:CreateTexture(nil,"ARTWORK",nil,1)
         row.icon:SetSize(37,37)
@@ -668,12 +730,13 @@ function UI:Build()
             UI:HideTradeTooltip()
             if FF.Buy then UI:OpenReview(r,direct and not r.overLimit) else FF:Print("Purchase review unavailable.") end
         end
-        row.reviewButton=button(row,"Buy",903,-9,90,34,function() open(true) end)
+        row.reviewButton=button(row,"Buy",899,-9,77,34,function() open(true) end)
         row:SetScript("OnEnter",function(self) UI:ShowTradeTooltip(self) end)
         row:SetScript("OnLeave",function() UI:HideTradeTooltip() end)
         row:SetScript("OnClick",function() open(false) end)
         self.rows[i]=row
     end
+    self.discoverScroll=listScroll(tablePane,988,-47,376,self.rows,function() UI:Render() end)
     self.empty=text(tablePane,"",24,-140,958,16,C.muted,"CENTER")
     self.empty:SetWordWrap(true);self.empty:SetHeight(70)
     self.pageLabel=text(discover,"",1130,-811,95,14,C.muted,"CENTER")
@@ -684,7 +747,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.20-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.21-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -696,7 +759,7 @@ function UI:Build()
         watchElapsed=watchElapsed+dt
         if elapsed >= 1 then
             elapsed=0; UI:UpdateScanButton()
-            if UI.vendorDirty and UI.page==1 and UI.currentTab~="ledger" and not FF:IsScanning()
+            if UI.vendorDirty and UI.page==1 and UI.discoverScroll.offset==0 and UI.currentTab~="ledger" and not FF:IsScanning()
                 and not UI.hoverRow and not (FF.Buy and FF.Buy.active) then
                 UI:Refresh(false,true)
             end
@@ -778,6 +841,7 @@ function UI:SortBy(key)
     end
     M.Sort(self.results or {}, s.sortKey, s.sortAscending)
     self.page = 1
+    self.discoverScroll.offset=0
     self:UpdateSortHeaders()
     self:Render()
 end
@@ -811,7 +875,7 @@ function UI:Refresh(reset,background)
     self.countMetric:SetText(tostring(#self.results))
     self.goldMetric:SetText(money(available))
     M.Sort(self.results, s.sortKey, s.sortAscending)
-    if reset then self.page = 1 end
+    if reset then self.page=1; self.discoverScroll.offset=0 end
     self:UpdateSortHeaders()
     self:Render()
     self:UpdateScanButton()
@@ -821,12 +885,8 @@ end
 function UI:Render()
     self:HideTradeTooltip()
     local results = self.results or {}
-    self.pages = math.max(1, math.ceil(#results / #self.rows))
-    self.page = math.max(1, math.min(self.page or 1, self.pages))
-    self.pageLabel:SetText(string.format("%d / %d  |  %d flips", self.page, self.pages, #results))
-    if self.page <= 1 then self.prevButton:Disable() else self.prevButton:Enable() end
-    if self.page >= self.pages then self.nextButton:Disable() else self.nextButton:Enable() end
-    local first = (self.page - 1) * #self.rows
+    local first
+    self.page,self.pages,first=self.discoverScroll:Window(#results,self.page,self.pageLabel,self.prevButton,self.nextButton)
     for i, row in ipairs(self.rows) do
         local r = results[first + i]
         row.result = r
@@ -1109,7 +1169,6 @@ function UI:SwitchTab(tab)
     refreshButton(self.discoverTab); refreshButton(self.ledgerTab)
     if self.recovery then self.recovery:Hide() end
     if tab=="ledger" then
-        self.ledgerPage=1
         self:CloseReview()
         self:HideTradeTooltip()
         self.discover:Hide()
@@ -1205,7 +1264,7 @@ function UI:BuildPurchaseRecovery(pane)
         local lot=l:AddManualPurchase(op,n,cost,selected)
         if not lot then info:SetText("Listing changed. Refresh listings and select it again."); return end
         if lot then
-            box:Hide(); UI.ledgerPage=1; UI:RefreshLedger(); UI:OpenLedgerDetail(lot,false)
+            box:Hide(); UI.ledgerPage=1; UI.ledgerScroll.offset=0; UI:RefreshLedger(); UI:OpenLedgerDetail(lot,false)
         end
     end,true)
     button(box,"Cancel",253,-306,222,40,function() box:Hide() end)
@@ -1254,15 +1313,15 @@ function UI:BuildLedger(parent)
     end)
     local h=panel(pane,12,-151,1306,42,C.surface,nil,"Card")
     local cols={{"Item",14,280},{"Bought",300,75},{"Total cost",378,120},{"Sold",501,65},
-        {"Listed",570,72},{"Listed each",646,169},{"Sale income",820,145},{"Profit earned",969,124},{"Status",1100,190}}
+        {"Listed",570,72},{"Listed each",646,169},{"Sale income",820,145},{"Profit earned",969,124},{"Status",1100,188}}
     for j,col in ipairs(cols) do
         if j>1 then columnRule(h,col[2]-8,42,true) end
         text(h,col[1],col[2],-10,col[3]-10,16,C.muted)
     end
     self.ledgerRows={}
-    for i=1,7 do
+    for i=1,VISIBLE do
         local row=CreateFrame("Button",nil,pane)
-        row:SetSize(1306,51); row:SetPoint("TOPLEFT",pane,"TOPLEFT",12,-196-(i-1)*53)
+        row:SetSize(1287,51); row:SetPoint("TOPLEFT",pane,"TOPLEFT",12,-196-(i-1)*53)
         local bg=row:CreateTexture(nil,"BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
         local hilite=row:CreateTexture(nil,"HIGHLIGHT"); hilite:SetAllPoints(); hilite:SetColorTexture(unpack(C.hover))
         row.icon=row:CreateTexture(nil,"ARTWORK"); row.icon:SetSize(39,39); row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",9,-6)
@@ -1279,11 +1338,12 @@ function UI:BuildLedger(parent)
         end)
         self.ledgerRows[i]=row
     end
+    self.ledgerScroll=listScroll(pane,1303,-196,369,self.ledgerRows,function() UI:RenderLedgerRows() end)
     self.ledgerEmpty=text(pane,"No confirmed flips yet. Use Add purchase below to recover a missing purchase.",20,-288,1290,18,C.muted,"CENTER")
     self.ledgerPage=1
     self.ledgerPageLabel=text(pane,"",1080,-589,100,14,C.muted,"CENTER")
-    button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
-    button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
+    self.ledgerPrev=button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RenderLedgerRows() end)
+    self.ledgerNext=button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RenderLedgerRows() end)
     text(pane,"Open mailbox to capture sale mail. /fflip mail shows unmatched receipts.",215,-589,760,14,C.muted)
     self:BuildPurchaseRecovery(pane)
     self:BuildLedgerDetail(parent)
@@ -1331,11 +1391,16 @@ function UI:RefreshLedger()
         table.sort(list,function(a,b) return a.p.id>b.p.id end)
         for _,g in ipairs(groups) do list[#list+1]={p=g.lots[1],group=g} end
     end
-    self.ledgerPages=math.max(1,math.ceil(#list/7))
-    self.ledgerPage=math.max(1,math.min(self.ledgerPage or 1,self.ledgerPages))
-    self.ledgerPageLabel:SetText(self.ledgerPage.." / "..self.ledgerPages)
+    self.ledgerEntries=list
+    self:RenderLedgerRows()
+    if self.ledgerDetail and self.ledgerDetail:IsShown() then self:RefreshLedgerDetail() end
+end
+function UI:RenderLedgerRows()
+    local list=self.ledgerEntries or {}
+    local first
+    self.ledgerPage,self.ledgerPages,first=self.ledgerScroll:Window(#list,self.ledgerPage,self.ledgerPageLabel,self.ledgerPrev,self.ledgerNext)
     for i,row in ipairs(self.ledgerRows) do
-        local e=list[(self.ledgerPage-1)*7+i]
+        local e=list[first+i]
         if e then
             local p,g=e.p,e.group
             row.lot,row.pending,row.group=p,e.pending,g
@@ -1372,7 +1437,6 @@ function UI:RefreshLedger()
         else row.lot=nil; row.group=nil; row:Hide() end
     end
     if #list==0 then self.ledgerEmpty:Show() else self.ledgerEmpty:Hide() end
-    if self.ledgerDetail and self.ledgerDetail:IsShown() then self:RefreshLedgerDetail() end
 end
 function UI:BuildLedgerDetail(parent)
     local p=panel(parent,850,-215,495,553,C.surface,C.gold,"Ornate")

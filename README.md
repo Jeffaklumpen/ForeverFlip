@@ -2,7 +2,9 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.7.20-alpha** keeps vendor offers stable while browsing. Discover remembers confirmed vendor prices for the current scan if item data temporarily becomes unavailable. Late arrivals update the list on page one once hovering and purchase checks have finished. Buying and recording a vendor sale still require a live price.
+**Version 0.7.21-alpha** adds scrolling to Discover and My Flips. Each page contains up to 50 entries. Use the mouse wheel to move three rows at a time or drag the gold scrollbar. Prev and Next switch pages. The indicator shows the current page and total pages.
+
+Discover keeps vendor offers stable while browsing. Discover remembers confirmed vendor prices for the current scan if item data temporarily becomes unavailable. Late arrivals update the list at the top of page one once hovering and purchase checks have finished. Buying and recording a vendor sale still require a live price.
 
 Discover shows **Past profit** to Discover. Hover over the row to see the number of units sold and total realized net profit for that item on this character. The marker uses the current My Flips history across AH and vendor sales, including recorded losses and fees. Pending mail and estimated resale values do not count. Neither the score nor the sort order changes.
 
