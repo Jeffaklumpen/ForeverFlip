@@ -732,3 +732,19 @@ do
     assert(U.ledgerOverviewListed:GetText()=="13" and not U.pendingBody:IsShown())
     print("Pending purchase, duplicate listings, repricing and exact listing link passed")
 end
+
+do
+    local lot,auction=ledger:FindAuction(9191)
+    auction.deposit=1300
+    assert(ledger:AuctionStatus(9191,"Cancelled"))
+    owned={}
+    U:RefreshLedger()
+    assert(U.ledgerRows[1].values[8]:GetText()=="-13s")
+    assert(U.ledgerOverviewEarned:GetText()=="-13s")
+    assert(U.ledgerOverviewLost:GetText()=="13s")
+    assert(ledger:Link(lot,{auctionID=9192,itemKey={itemID=lot.itemID},quantity=13,status=0,buyoutAmount=42000}))
+    assert(ledger:AuctionStatus(9192,"Cancelled"))
+    U:RefreshLedger()
+    assert(U.ledgerRows[1].values[8]:GetText()=="-13s *")
+    assert(U.ledgerOverviewLost:GetText()=="13s + ?")
+end

@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.8.6-alpha** shows matching listings for purchases awaiting manual verification.
+**Version 0.8.7-alpha** tracks posting deposits while a purchase awaits verification. A confirmed cancellation deducts the known lost deposit once. A native cancel request paired with a removal for the same auction within 10 seconds also qualifies. A request or removal alone does not. **Fee unknown** or an asterisk beside profit flags a missing fee. Open the flip and check **Lost fees**.
 
 - **Minimize** returns to the underlying game window. Click the small **ForeverFlip** button at the top to resume.
 - **Max quantity** hides AH and vendor plans above your limit. Zero or blank disables the filter. Review rechecks complete live listings and updates or removes the row until a new full scan. Incomplete searches leave the row intact.

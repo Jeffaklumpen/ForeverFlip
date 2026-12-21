@@ -166,3 +166,49 @@ L:AuctionStatus(41,"Expired")
 local _,zero=L:FindAuction(41)
 assert(zero.depositRecorded and zero.lostDeposit==0 and free.lostFees==0 and not zero.depositNeedsReview)
 print("Native deposit capture, separate listings, relisting, partial sales, offline expiry, duplicate events, missing data and manual review passed")
+
+-- Repost while the buy request still needs verification. Commodity preview
+-- survives an emptied bag slot, and only the auction ID receives its quote.
+FF.character={}; FF.marketKey="EU / Normal / Horde"
+owned={}; D.requests={}; D.created={}
+deposit.OnEvent(nil,"AUCTION_HOUSE_SHOW")
+C_AuctionHouse.CalculateCommodityDeposit=function(id,duration,qty) return duration*100*qty end
+local pending=L:Begin(op,13,39000,"commodity")
+L:Fail(pending,true)
+hooks.CalculateCommodityDeposit(123,1,13)
+item.id=nil
+hooks.PostCommodity(item,1,13,5626)
+item.id=123
+owned={row(51,13,5626)}
+create(51); sync(owned)
+local request=L:DB().pending[pending]
+assert(request and not L:FindAuction(51))
+local lot=L:VerifyPending(request,assert(L:PendingListing(request)))
+assert(lot.auctions[1].deposit==1300 and L:Realized(lot)==0)
+hooks.CancelAuction(51)
+assert(L:Realized(lot)==0)
+ledger.OnEvent(nil,"AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",1,"removed",51)
+assert(L:Realized(lot)==-1300 and L:ProfitSeries(now,7).total==-1300)
+ledger.OnEvent(nil,"AUCTION_CANCELED",51)
+assert(#lot.sales==1 and L:GroupByID(123).profit==-1300)
+sync({})
+now=now+20
+hooks.PostCommodity(item,2,13,5000)
+owned={row(52,13,5000)}
+create(52)
+assert(L:FindAuction(52)==lot and lot.cost==39000)
+ledger.OnEvent(nil,"AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",1,"removed",52)
+assert(L:Realized(lot)==-1300)
+hooks.CancelAuction(52)
+assert(L:Realized(lot)==-3900 and L:Stats().realized==-3900)
+sync({})
+hooks.PostCommodity(item,1,13,5000)
+owned={row(53,13,5000)}
+create(53)
+hooks.CancelAuction(53)
+now=now+11
+ledger.OnEvent(nil,"AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",1,"removed",53)
+assert(L:Realized(lot)==-3900)
+ledger.OnEvent(nil,"AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",4,"sold",53)
+assert(L:Realized(lot)==-3900)
+print("Pending repost, native cancellation, reverse event order and failed cancellation passed")

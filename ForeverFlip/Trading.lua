@@ -1055,19 +1055,42 @@ function L:Stats()
 end
 
 local function refresh() if FF.UI and FF.UI.RefreshLedger then FF.UI:RefreshLedger() end end
+-- Some clients only report AuctionRemoved. That alone may be a sale.
+-- Require a native cancel request for the same ID as well. A secure
+-- post-hook can run after a synchronous notification. Never persist intent.
+local cancels,removals={},{}
+local function cancelEvidence(id,seen,other)
+    local now=GetTime and GetTime() or time()
+    for _,events in ipairs({cancels,removals}) do
+        for key,at in pairs(events) do if now-at>10 then events[key]=nil end end
+    end
+    local p,a=L:FindAuction(id)
+    if not p or not a or (a.status~="Listed" and a.status~="Unknown - verify") then return false end
+    if other[id] then
+        seen[id],other[id]=nil,nil
+        return L:AuctionStatus(id,"Cancelled")
+    end
+    seen[id]=now
+    return false
+end
+function L:ObserveCancel(id)
+    if cancelEvidence(id,cancels,removals) then refresh() end
+end
 local f=CreateFrame("Frame")
 for _,e in ipairs({"OWNED_AUCTIONS_UPDATED","AUCTION_CANCELED","AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION"}) do
     pcall(f.RegisterEvent,f,e)
 end
 f:SetScript("OnEvent",function(_,event,a,b,c)
     local changed=false
-    if event=="AUCTION_CANCELED" and a then changed=L:AuctionStatus(a,"Cancelled")
+    if event=="AUCTION_CANCELED" and a then
+        cancels[a],removals[a]=nil,nil
+        changed=L:AuctionStatus(a,"Cancelled")
     elseif event=="AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" and c then
         if a==4 then changed=L:AuctionStatus(c,"Sold - record proceeds","notification")
         elseif a==5 then changed=L:AuctionStatus(c,"Expired")
         elseif a==1 then
             -- Removal alone does not distinguish a cancellation from a sale.
-            changed=L:AuctionStatus(c,"Unknown - verify")
+            changed=cancelEvidence(c,removals,cancels) or L:AuctionStatus(c,"Unknown - verify")
         end
     elseif event=="OWNED_AUCTIONS_UPDATED" then
         changed=L:SyncOwned(true)

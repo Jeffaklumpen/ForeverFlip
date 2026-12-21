@@ -17,6 +17,16 @@ end
 local function itemID(item)
     return C_Item and call(C_Item.GetItemID,item)
 end
+-- A player can repost before the purchase event arrives or before
+-- manually verifying the cost. Save the quote without confirming a buy.
+local function tracked(id)
+    if L:HasOpenItem(id) then return true end
+    local db=L:DB()
+    for _,pending in pairs(db and db.pending or {}) do
+        if pending.itemID==id then return true end
+    end
+    return false
+end
 local function locationKey(item)
     if type(item)=="table" and type(item.GetBagAndSlot)=="function" then
         local ok,bag,slot=pcall(item.GetBagAndSlot,item)
@@ -43,7 +53,7 @@ end
 function D:Preview(item,duration,qty)
     if self.reading then return end
     local id=itemID(item)
-    if not positive(id) or not L:HasOpenItem(id) then return end
+    if not positive(id) or not tracked(id) then return end
     local key=locationKey(item)
     if not key then return end
     local total,unit=self:Quote("item",item,id,duration,qty)
@@ -66,7 +76,7 @@ function D:Observe(kind,source,item,duration,qty,bid,buyout)
     if not positive(buyout) then return end
     local id=itemID(item)
     local total,unit
-    if positive(id) and L:HasOpenItem(id) then
+    if positive(id) and tracked(id) then
         total,unit=self:Quote(kind,item,id,duration,qty)
     end
     -- A normal post hook runs after the call. If the item left the bag,
@@ -79,7 +89,16 @@ function D:Observe(kind,source,item,duration,qty,bid,buyout)
             id,total,unit=preview.id,preview.total,preview.unit
         end
     end
-    if not positive(id) or not L:HasOpenItem(id) or not copper(total) then return end
+    -- Commodity deposit previews use an item ID, so they remain usable
+    -- when the post hook can no longer read the original bag slot.
+    if total==nil and kind=="commodity" then
+        local preview=self.commodityPreview
+        if preview and (not positive(id) or id==preview.id) and preview.duration==duration
+            and preview.qty==qty and clock()-preview.at<=15 then
+            id,total,unit=preview.id,preview.total,preview.unit
+        end
+    end
+    if not positive(id) or not tracked(id) or not copper(total) then return end
     -- PostItem may open a native confirmation dialog. ConfirmPostItem is
     -- the same request, not another deposit. Identical ordinary posts are
     -- retained separately because users can send several in a row.
@@ -94,7 +113,7 @@ function D:Observe(kind,source,item,duration,qty,bid,buyout)
     end
     self.requests[#self.requests+1]={kind=kind,source=source,id=id,duration=duration,
         qty=qty,remaining=qty,bid=bid,buyout=buyout,total=total,unit=unit,at=clock()}
-    self:Resolve(L:OwnedRows())
+    if self:Resolve(L:OwnedRows()) then L:SyncOwned(false) end
 end
 local function match(q,row)
     if not row.itemKey or row.itemKey.itemID~=q.id or row.status~=0
@@ -159,7 +178,7 @@ function D:RefreshAfterPost()
     C_Timer.After(1,function()
         self.refreshScheduled=false
         if not next(self.created) or #self.requests==0 then return end
-        self:Resolve(L:OwnedRows())
+        if self:Resolve(L:OwnedRows()) then L:SyncOwned(false) end
         if not next(self.created) or #self.requests==0 then return end
         local ah=C_AuctionHouse
         local house=AuctionHouseFrame or AuctionFrame
@@ -179,6 +198,18 @@ function D:Hook()
         local ok=pcall(hooksecurefunc,ah,name,function(...) pcall(fn,...) end)
         if ok then self.hooks[name]=true end
     end
+    install("CancelAuction",function(id)
+        if positive(id) then L:ObserveCancel(id) end
+    end)
+    install("CalculateCommodityDeposit",function(id,duration,qty)
+        if self.reading then return end
+        self.commodityPreview=nil
+        if not positive(id) or not tracked(id) then return end
+        local total,unit=self:Quote("commodity",nil,id,duration,qty)
+        if total~=nil then
+            self.commodityPreview={id=id,duration=duration,qty=qty,total=total,unit=unit,at=clock()}
+        end
+    end)
     install("CalculateItemDeposit",function(...) self:Preview(...) end)
     install("PostItem",function(...) self:Observe("item","post",...) end)
     install("ConfirmPostItem",function(...) self:Observe("item","confirm",...) end)
@@ -192,7 +223,9 @@ end
 f:SetScript("OnEvent",function(_,event,id)
     if event=="PLAYER_LOGIN" or event=="AUCTION_HOUSE_SHOW" then D:Hook()
     elseif event=="AUCTION_HOUSE_AUCTION_CREATED" and positive(id) then
-        D.created[id]=clock(); D:Resolve(L:OwnedRows()); D:RefreshAfterPost()
+        D.created[id]=clock()
+        if D:Resolve(L:OwnedRows()) then L:SyncOwned(false) end
+        D:RefreshAfterPost()
     elseif event=="OWNED_AUCTIONS_UPDATED" then
         local rows,ok=L:OwnedRows()
         if ok then D:Resolve(rows) end

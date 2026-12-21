@@ -743,7 +743,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.8.6-alpha",29,-810,260,14,C.muted)
+    text(f,"0.8.7-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:BuildProfit(f)
@@ -1194,6 +1194,13 @@ local function signedMoney(n)
     if n==nil then return "-" end
     return (n>=0 and "+" or "-")..money(math.abs(n))
 end
+local function ledgerProfit(g)
+    if not g then return "-",C.text end
+    if (g.depositReview or 0)>0 then
+        return g.profit==0 and "Fee unknown" or signedMoney(g.profit).." *",C.warning
+    end
+    return signedMoney(g.profit),g.profit<0 and C.warning or C.green
+end
 function UI:BuildProfit(parent)
     local pane=panel(parent,15,-149,1330,630,C.root,C.line,"Table")
     self.profitPanel=pane
@@ -1566,11 +1573,12 @@ function UI:RenderLedgerRows()
             end
             row.values[6]:SetText(price)
             row.values[7]:SetText(g and money(g.proceeds) or "-")
-            row.values[8]:SetText(g and signedMoney(g.profit) or "-")
+            local profit,profitColor=ledgerProfit(g)
+            row.values[8]:SetText(profit)
             local watch=g and g.watch
             local watchStatus=g and g.status=="Listed" and watch and (watch.fresh or watch.needsScan)
             row.values[9]:SetText(watchStatus and watch.label or (g and g.status or (match and "Verify purchase" or p.status)))
-            row.values[8]:SetTextColor(unpack(g and g.profit>=0 and C.green or C.text))
+            row.values[8]:SetTextColor(unpack(profitColor))
             row.values[9]:SetTextColor(unpack((g and g.missing>0 or watchStatus and watch.warning) and C.warning or (watchStatus and watch.label=="At market price" and C.green or C.text)))
             row:Show()
         else row.lot=nil; row.group=nil; row:Hide() end
@@ -2063,9 +2071,11 @@ function UI:RefreshLedgerOverview(g)
         if g.owned.noPrice then price=price.."*" end
     end
     self.ledgerOverviewPrice:SetText(price)
-    self.ledgerOverviewLost:SetText(money(g.lostFees or 0))
-    self.ledgerOverviewEarned:SetText(signedMoney(g.profit))
-    self.ledgerOverviewEarned:SetTextColor(unpack(g.profit>=0 and C.green or C.warning))
+    local unknownFee=(g.depositReview or 0)>0
+    self.ledgerOverviewLost:SetText(unknownFee and (g.lostFees==0 and "Unknown" or money(g.lostFees).." + ?") or money(g.lostFees or 0))
+    local earned,earnedColor=ledgerProfit(g)
+    self.ledgerOverviewEarned:SetText(earned)
+    self.ledgerOverviewEarned:SetTextColor(unpack(earnedColor))
     self.ledgerOverviewExpected:SetText(g.expectedListedProfit~=nil and signedMoney(g.expectedListedProfit) or "-")
     self.ledgerOverviewExpected:SetTextColor(unpack(g.expectedListedProfit and (g.expectedListedProfit>=0 and C.green or C.warning) or C.muted))
     self.ledgerOverviewHint:SetText(g.awaiting and "Profit updates when sale mail is matched." or g.expectedListedProfit~=nil and ("Total profit: "..signedMoney(g.profit+g.expectedListedProfit)) or
