@@ -364,3 +364,28 @@ collector:Show()
 L:RefreshMinimap()
 assert(b:IsVisible() and b:GetParent()==collector)
 print("Launcher mock tests passed")
+
+-- Recover a first purchase after reposting it. Use the actual cost, never
+-- the new listing's buyout. Existing or pending purchases block a second save.
+local fish=123456
+C_Item={GetItemNameByID=function(id) if id==fish then return "Spinefin Halibut" end end}
+owned={{auctionID=450,itemKey={itemID=fish},quantity=6,status=0,buyoutAmount=4200}}
+assert(FF.Ledger:SyncOwned(true))
+U:SwitchTab("ledger")
+U.recoverPurchase:Run("OnClick")
+assert(U.recovery:IsShown() and U.recoveryItem:GetText()==tostring(fish))
+assert(U.recoveryQty:GetText()=="6" and U.recoveryCost:GetText()=="")
+U.recoveryCost:SetText("19s 98c")
+local pending=FF.Ledger:Begin({id=fish,name="Spinefin Halibut"},6,1998,"commodity")
+U.recoverySave:Run("OnClick")
+assert(U.recovery:IsShown() and not FF.Ledger:GroupByID(fish))
+FF.Ledger:Fail(pending,false)
+U.recoverySave:Run("OnClick")
+local recovered=FF.Ledger:GroupByID(fish)
+assert(recovered.qty==6 and recovered.cost==1998 and recovered.owned.qty==6 and recovered.missing==0)
+assert(FF.Ledger:FindAuction(450)==recovered.lots[1] and not U.recovery:IsShown())
+U.recoverPurchase:Run("OnClick")
+U.recoveryItem:SetText(tostring(fish)); U.recoveryQty:SetText("6"); U.recoveryCost:SetText("19s 98c")
+U.recoverySave:Run("OnClick")
+assert(FF.Ledger:GroupByID(fish).qty==6 and U.recovery:IsShown())
+print("First purchase recovered from active listing, duplicate and pending guards passed")

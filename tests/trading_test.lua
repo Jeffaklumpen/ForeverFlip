@@ -131,6 +131,19 @@ local lot=L:DB().lots[1]
 assert(lot.qty==3 and lot.cost==300)
 event("COMMODITY_PURCHASED",1,3)
 assert(#L:DB().lots==1)
+-- Closing the native panel before the success event used to drop this
+-- purchase when the client did not expose a confirmation hook.
+local savedCharacter=FF.character
+FF.character={}
+review();handoff()
+dialogVisible=true
+event("COMMODITY_PRICE_UPDATED",100,300)
+event("AUCTION_HOUSE_CLOSED")
+assert(not B.active and #L:DB().lots==0)
+event("COMMODITY_PURCHASED",1,3)
+event("COMMODITY_PURCHASED",1,3)
+assert(#L:DB().lots==1 and L:DB().lots[1].cost==300)
+FF.character=savedCharacter
 -- Exact owned-auction ID and sale amount, cancellation is not a sale.
 assert(L:Link(lot,{auctionID=12,itemKey=key,quantity=3,status=0}))
 assert(not L:Link(lot,{auctionID=13,itemKey=key,quantity=1,status=0}))
@@ -237,3 +250,39 @@ assert(B.active.phase=="nativeSearch" and not B.active.riskApproval)
 liveQty=6;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
 assert(not B.active and selectedQty==0 and protectedCalls==0)
 print("Advisory risk review, manual consent, fresh risk changes and commodity quote rejection passed")
+
+-- A confirmed commodity request survives the native UI going away and
+-- unrelated purchases. A bare price quote alone never enters the ledger.
+FF.character={}
+local fish={id=123456,name="Spinefin Halibut"}
+B.interested[fish.id]=fish
+dialogVisible=true
+AuctionHouseFrame.BuyDialog.itemID=fish.id
+AuctionHouseFrame.BuyDialog.quantity=6
+local function buyFish()
+    event("COMMODITY_PRICE_UPDATED",333,1998)
+    assert(L:Stats().pending==0)
+    B:ObserveCommodityConfirm(fish.id,6)
+    assert(L:Stats().pending==1)
+    event("AUCTION_HOUSE_CLOSED")
+    return B.commodityRequest.pending
+end
+local first=buyFish()
+event("COMMODITY_PURCHASED",999,6)
+assert(L:DB().pending[first] and #L:DB().lots==0)
+event("COMMODITY_PURCHASED",fish.id,6)
+event("COMMODITY_PURCHASED",fish.id,6)
+assert(L:Stats().pending==0 and #L:DB().lots==1 and L:DB().lots[1].cost==1998)
+local second=buyFish()
+clock=clock+9; B:CheckPending()
+assert(L:DB().pending[second].status=="Unconfirmed - verify manually")
+assert(L:Confirm(second))
+event("COMMODITY_PURCHASED",fish.id,6)
+assert(#L:DB().lots==2 and L:Stats().pending==0)
+buyFish()
+event("COMMODITY_PURCHASE_FAILED")
+assert(#L:DB().lots==2 and L:Stats().pending==0)
+local third=buyFish()
+L:RecoverPending()
+assert(L:DB().pending[third].status=="Unconfirmed - verify manually")
+print("Commodity request recovery, unrelated events, failure and late confirmations passed")

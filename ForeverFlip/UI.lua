@@ -714,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.14-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.15-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -1142,7 +1142,9 @@ function UI:SwitchTab(tab)
     self.discoverTab.ffSelected=tab=="discover"
     self.ledgerTab.ffSelected=tab=="ledger"
     refreshButton(self.discoverTab); refreshButton(self.ledgerTab)
+    if self.recovery then self.recovery:Hide() end
     if tab=="ledger" then
+        self.ledgerPage=1
         self:CloseReview()
         self:HideTradeTooltip()
         self.discover:Hide()
@@ -1160,6 +1162,100 @@ function UI:SwitchTab(tab)
     end
 end
 
+-- Recovery is opt-in. Ordinary owned listings never become purchases
+-- merely because they appear in the auction house.
+function UI:BuildPurchaseRecovery(pane)
+    local box=panel(pane,415,-115,500,370,C.root,C.gold,"Ornate")
+    self.recovery=box
+    box:SetFrameLevel(pane:GetFrameLevel()+50); box:EnableMouse(true)
+    text(box,"Add purchase",18,-16,460,20,C.goldBright)
+    local item=edit(box,"Item ID or drag from bags",18,-80,260,"",{"Select a listing, enter an item ID or drag an item here."})
+    local name=text(box,"",18,-128,460,16,C.goldBright)
+    local qty=edit(box,"Quantity",18,-190,130,"1",{"How many units did you buy?"})
+    local paid=edit(box,"Total paid (g)",165,-190,310,"",{"Total purchase cost for all units. Include s or c for silver or copper."})
+    local info=text(box,"",18,-237,460,14,C.muted)
+    info:SetWordWrap(true); info:SetHeight(58)
+    self.recoveryItem,self.recoveryQty,self.recoveryCost=item,qty,paid
+    self.recoveryInfo=info
+    local function resolve()
+        local id=tonumber(item:GetText())
+        if not id or id<1 or id%1~=0 or id>2147483647 then return end
+        local op={id=id}
+        local display,_,ready=UI:ResolveItem(op,true)
+        name:SetText(display)
+        if ready then return op end
+    end
+    local function selectItem(id,n)
+        item:SetText(id and tostring(id) or "")
+        qty:SetText(tostring(n or 1)); paid:SetText("")
+        name:SetText(""); resolve()
+        info:SetText("Check My Flips first. Enter the original purchase cost for these units, excluding any already recorded.")
+    end
+    item:SetScript("OnTextChanged",function()
+        name:SetText(""); paid:SetText(""); qty:SetText("1"); resolve()
+    end)
+    item:SetScript("OnReceiveDrag",function()
+        local kind,id=GetCursorInfo()
+        if kind=="item" and id then ClearCursor(); selectItem(id) end
+    end)
+    for _,field in ipairs({item,qty,paid}) do field:SetScript("OnEnterPressed",function(e) e:ClearFocus(); resolve() end) end
+    local choices,index
+    local function nextListing()
+        if #choices==0 then return end
+        index=index%#choices+1
+        local choice=choices[index]
+        selectItem(choice.id,choice.qty)
+    end
+    self.recoveryNext=button(box,"Next listing",292,-80,183,38,nextListing)
+    self.recoverySave=button(box,"Save purchase",18,-306,218,40,function()
+        if not box:IsShown() then return end
+        local op=resolve()
+        local n=tonumber(qty:GetText())
+        local cost=M.ParseMoney(paid:GetText(),"g")
+        if not op then info:SetText("Check the item ID or wait for the item name to load."); return end
+        if not n or n<1 or n%1~=0 or not cost or cost<n then
+            info:SetText("Enter the quantity and total paid. Example: 1g 20s 5c."); return
+        end
+        local l=FF.Ledger
+        local d=l:DB()
+        if not d then return end
+        for _,q in pairs(d.pending) do
+            if q.itemID==op.id then info:SetText("Resolve this item's unconfirmed purchase in My Flips first."); return end
+        end
+        if l:GroupByID(op.id) then
+            info:SetText("Already in My Flips. Check Bought and use More options > Add purchase for extra units."); return
+        end
+        local lot=l:AddManualPurchase(op,n,cost)
+        if lot then
+            box:Hide(); UI.ledgerPage=1; UI:RefreshLedger(); UI:OpenLedgerDetail(lot,false)
+        end
+    end,true)
+    button(box,"Cancel",253,-306,222,40,function() box:Hide() end)
+    box:Hide()
+    self.recoverPurchase=button(pane,"Add purchase",18,-582,180,36,function()
+        UI.ledgerDetail:Hide()
+        local l=FF.Ledger
+        local d=l:DB()
+        if not d then return end
+        local skip,totals={},{}
+        for _,lot in ipairs(d.lots) do skip[lot.itemID]=true end
+        for _,q in pairs(d.pending) do skip[q.itemID]=true end
+        for _,row in ipairs(d.owned and d.owned.marketKey==FF.marketKey and d.owned.rows or {}) do
+            if not skip[row.itemID] and not l:IsIgnoredAuction(row.id) then
+                totals[row.itemID]=(totals[row.itemID] or 0)+row.qty
+            end
+        end
+        choices,index={},0
+        for id,n in pairs(totals) do choices[#choices+1]={id=id,qty=n} end
+        table.sort(choices,function(a,b) return a.id<b.id end)
+        if #choices>1 then UI.recoveryNext:Enable() else UI.recoveryNext:Disable() end
+        if #choices>0 then nextListing() else
+            selectItem(nil)
+            info:SetText("Refresh listings for active auctions, drag an item from your bags or enter its ID.")
+        end
+        box:Show()
+    end)
+end
 function UI:BuildLedger(parent)
     local pane=panel(parent,15,-149,1330,630,C.root,C.line,"Table")
     self.ledgerPanel=pane
@@ -1200,12 +1296,13 @@ function UI:BuildLedger(parent)
         end)
         self.ledgerRows[i]=row
     end
-    self.ledgerEmpty=text(pane,"No confirmed flips yet. Review a purchase from Discover.",20,-288,1290,18,C.muted,"CENTER")
+    self.ledgerEmpty=text(pane,"No confirmed flips yet. Use Add purchase below to recover a missing purchase.",20,-288,1290,18,C.muted,"CENTER")
     self.ledgerPage=1
     self.ledgerPageLabel=text(pane,"",1080,-589,100,14,C.muted,"CENTER")
     button(pane,"Prev",990,-582,82,36,function() UI.ledgerPage=math.max(1,UI.ledgerPage-1); UI:RefreshLedger() end)
     button(pane,"Next",1190,-582,128,36,function() UI.ledgerPage=math.min(UI.ledgerPages or 1,UI.ledgerPage+1); UI:RefreshLedger() end)
-    text(pane,"Open mailbox to capture sale mail. /fflip mail shows unmatched receipts.",18,-589,910,14,C.muted)
+    text(pane,"Open mailbox to capture sale mail. /fflip mail shows unmatched receipts.",215,-589,760,14,C.muted)
+    self:BuildPurchaseRecovery(pane)
     self:BuildLedgerDetail(parent)
     pane:Hide()
 end
@@ -1555,7 +1652,7 @@ function UI:BuildLedgerDetail(parent)
     button(self.pendingBody,"I verified the purchase",15,-230,220,36,function()
         local d=FF.Ledger:DB(); local lot=UI.ledgerSelected
         if lot and d.pending[lot.id] and lot.status~="Awaiting confirmation" then
-            local p=FF.Ledger:Confirm(lot.id); if p then p.manualConfirmation=true; UI:OpenLedgerDetail(p,false) end
+            local p=FF.Ledger:Confirm(lot.id); if p then p.manualConfirmation=true; FF.Ledger:SyncOwned(false); UI:OpenLedgerDetail(p,false) end
             UI:RefreshLedger()
         else UI.ledgerDetailMessage:SetText("Wait for the purchase response first.") end
     end,true)
@@ -1649,6 +1746,7 @@ function UI:OpenLedgerGroup(group)
     self:OpenLedgerDetail(group.lots[1],false,false)
 end
 function UI:OpenLedgerDetail(p,pending,advanced)
+    if self.recovery then self.recovery:Hide() end
     self.ledgerMailInvoice=nil; self.groupMailInvoice=nil
     self.ledgerDeleteSelection=nil
     if self.ledgerDeletePanel then self.ledgerDeletePanel:Hide() end

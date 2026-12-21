@@ -89,11 +89,35 @@ function B:ObserveItemBid(auctionID,amount)
     if qty and cost==amount then self.itemRequests[auctionID]={op=op,qty=qty,cost=cost,at=GetTime()} end
     for id,q in pairs(self.itemRequests) do if GetTime()-q.at>120 then self.itemRequests[id]=nil end end
 end
+-- Record the user's actual confirmation separately from the transient
+-- review. A quote alone never creates a purchase or a pending entry.
 function B:ObserveCommodityConfirm(id,qty)
     local q=self.observedQuote
-    if q and q.op.id==id and q.qty==qty and GetTime()-q.at<=30 then
-        self.commodityRequest=q; self.observedQuote=nil
+    self.observedQuote=nil
+    if not q or q.op.id~=id or q.qty~=qty or GetTime()-q.at>30 then return end
+    if self.commodityRequest then L:Fail(self.commodityRequest.pending,true) end
+    q.at=GetTime()
+    q.pending=L:Begin(q.op,qty,q.cost,"commodity")
+    if not q.pending then return end
+    self.commodityRequest=q
+    self.verifiedQuote=nil
+    if FF.UI then FF.UI.ledgerPage=1 end
+    notify()
+end
+function B:CheckPending()
+    local q=self.commodityRequest
+    if not q then return end
+    local age=GetTime()-q.at
+    if age>=8 and not q.warned then
+        q.warned=true
+        local d=L:DB()
+        if d and d.pending[q.pending] then
+            L:Fail(q.pending,true)
+            if FF.Print then FF:Print("Purchase unconfirmed. Verify your mail, then check My Flips.") end
+            notify()
+        end
     end
+    if age>120 then self.commodityRequest=nil end
 end
 local function hookPurchases()
     if B.purchaseHooked or not hooksecurefunc or not C_AuctionHouse then return end
@@ -279,6 +303,7 @@ local function abortQuote(s,message)
     -- This is a cancellation, NOT a purchase or a protected-button click.
     -- The player must still cancel the visible Blizzard dialog.
     s.quote=nil
+    B.observedQuote=nil
     s.badQuote=true
     B.message=message.." Cancel the WoW dialog; do not confirm."
     if dialog(s) and C_AuctionHouse.CancelCommoditiesPurchase then
@@ -378,15 +403,26 @@ for _,event in ipairs({"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","COMMODITY_PR
     "ADDON_ACTION_BLOCKED"}) do pcall(frame.RegisterEvent,frame,event) end
 frame:SetScript("OnEvent",function(_,event,a,b)
     local s=B.active
+    if event=="COMMODITY_PURCHASED" or event=="AUCTION_HOUSE_PURCHASE_COMPLETED" then
+        if FF.UI then FF.UI.ledgerPage=1 end
+        if event=="COMMODITY_PURCHASED" and B.observedQuote and B.observedQuote.op.id==a then B.observedQuote=nil end
+    end
     if event=="AUCTION_HOUSE_SHOW" then hookPurchases(); return end
     if event=="COMMODITY_PRICE_UPDATED" then
+        B.verifiedQuote=nil
         local h=house(); local d=h and h.BuyDialog
         local op=d and d:IsShown() and purchaseItem(d.itemID)
         if op and type(d.quantity)=="number" and d.quantity>0 and type(b)=="number" and b>0 then
             B.observedQuote={op=op,qty=d.quantity,cost=b,at=GetTime()}
         else B.observedQuote=nil end
     elseif event=="COMMODITY_PURCHASE_FAILED" or event=="COMMODITY_PRICE_UNAVAILABLE" then
-        B.observedQuote=nil; B.commodityRequest=nil
+        B.observedQuote=nil; B.verifiedQuote=nil
+        if event=="COMMODITY_PURCHASE_FAILED" and B.commodityRequest then
+            local q=B.commodityRequest
+            B.commodityRequest=nil
+            L:Fail(q.pending,GetTime()-q.at>=8)
+            notify()
+        end
     elseif event=="AUCTION_HOUSE_PURCHASE_COMPLETED" then
         local q=B.itemRequests[a]; B.itemRequests[a]=nil
         if q and GetTime()-q.at<=120 then
@@ -397,10 +433,22 @@ frame:SetScript("OnEvent",function(_,event,a,b)
         end
     elseif event=="COMMODITY_PURCHASED" then
         local q=B.commodityRequest
-        B.commodityRequest=nil; B.observedQuote=nil
         if q and q.op.id==a and q.qty==b and GetTime()-q.at<=120 then
-            local lot=L:ConfirmedPurchase(q.op,q.qty,q.cost,"commodity")
+            B.commodityRequest=nil; B.verifiedQuote=nil
+            -- A late response after manual confirmation/discard must not
+            -- create another lot. Consume only the original request ID.
+            local lot=L:Confirm(q.pending)
             if s and s.op.id==a then B:End(lot and ("Bought "..b.." units. Saved in My Flips.") or "Purchase confirmed.")
+            else notify() end
+            return
+        end
+        -- Some clients do not expose the confirmation hook. Keep the
+        -- verified quote briefly if the native panel closes before success.
+        local verified=B.verifiedQuote
+        if verified and verified.op.id==a and verified.qty==b and GetTime()-verified.at<=15 then
+            B.verifiedQuote=nil
+            local lot=L:ConfirmedPurchase(verified.op,b,verified.cost,"commodity")
+            if s and s.op.id==a then B:End(lot and ("Bought "..b.." units. Saved in My Flips.") or "Check My Flips.")
             else notify() end
             return
         end
@@ -428,6 +476,7 @@ frame:SetScript("OnEvent",function(_,event,a,b)
             and a<=math.min(plan.cap,p.cap) and b==plan.cost and b==p.cost and b<=GetMoney()
             and b<=FF.settings.maxSpend then
             s.quote={qty=plan.qty,total=b,at=GetTime()}
+            B.verifiedQuote=B.observedQuote
             B.message=p.overLimit and "High quantity risk. Quote matches. Confirm only this exact total."
                 or "Quote matches the verified plan. Confirm only this exact total in WoW."
             notify()
@@ -438,7 +487,7 @@ frame:SetScript("OnEvent",function(_,event,a,b)
         B:End("WoW reported the purchase failed.")
     elseif s.phase=="native" and event=="COMMODITY_PURCHASED" and s.kind=="commodity" and a==s.op.id then
         local q=s.quote
-        if not s.badQuote and q and b==q.qty then
+        if not s.badQuote and q and b==q.qty and GetTime()-q.at<=15 then
             local lot=L:ConfirmedPurchase(s.op,b,q.total,"commodity")
             B:End(lot and ("Bought "..b.." units. Saved in My Flips.") or "Purchase confirmed; ledger unavailable.")
         else B:End("Purchase received without a matching verified quote. Check your mail manually.") end
@@ -452,10 +501,12 @@ frame:SetScript("OnEvent",function(_,event,a,b)
 end)
 local elapsed=0
 frame:SetScript("OnUpdate",function(_,dt)
-    if not B.active then return end
+    if not B.active and not B.commodityRequest then return end
     elapsed=elapsed+dt
     if elapsed<.15 then return end
     elapsed=0
+    B:CheckPending()
+    if not B.active then return end
     local ok,err=pcall(B.Tick,B)
     if not ok then B:End("Review error. Do not buy until verified."); if FF.Print then FF:Print(tostring(err)) end end
 end)

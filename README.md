@@ -2,7 +2,9 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.7.14-alpha** tightens Score limits, checks sale receipts against the selected auction, and includes cancellation deposits in relisting estimates. All purchases require native WoW confirmation.
+**Version 0.7.15-alpha** preserves commodity purchase confirmations across panel changes and adds purchase recovery in My Flips. All purchases require native WoW confirmation.
+
+If a purchase is missing, check **My Flips** for an unconfirmed request first. Verify delivery and cost before confirming. For a missing first purchase, open Auctions, **Refresh listings**, then **Add purchase**. Cycle through untracked items with **Next listing** or enter the item ID. Verify the name and quantity, then enter the original total paid including units such as `1g 5s`. Owned quantities are suggestions only. If a purchase already exists, use its **More options** menu instead.
 
 
 ## My Flips
