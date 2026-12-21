@@ -165,7 +165,7 @@ function B:Start(op,direct)
     hookQueries(); hookPurchases()
     self.interested[op.id]=op
     local key=C_AuctionHouse.MakeItemKey(op.id)
-    self.active={op=op,key=key,phase="searchSend",at=GetTime(),direct=direct==true and not op.overLimit}
+    self.active={op=op,key=key,snapshot=FF.market and FF.market.latest,phase="searchSend",at=GetTime(),direct=direct==true and not op.overLimit}
     local canSearch=ready()
     self.message=canSearch and "Checking live listings..." or "Waiting for Auction House..."
     notify()
@@ -217,6 +217,21 @@ local function build(s)
     local ceiling=FF.Demand and FF.Demand:PriceCeiling(s.op.id,s.op.category,FF.marketKey,time())
     local p,err,observation=T.Plan(s.op,list,FF.settings,GetMoney(),ceiling)
     B.observation=observation
+    local latest=FF.market and FF.market.latest
+    if observation and observation.available==0 and latest and latest.scope=="all" and s.snapshot==latest then
+        local current={levels={}}
+        for _,r in ipairs(list) do
+            local unit=math.ceil(r.total/r.qty)
+            current.levels[unit]=(current.levels[unit] or 0)+r.qty
+        end
+        observation.possibleSold=M.PossibleSold(latest.book[s.op.id],current,time())
+    end
+    if p and (FF.settings.maxQuantity or 0)>0 and p.qty>FF.settings.maxQuantity then
+        p,err=nil,"Live quantity exceeds your Max quantity filter."
+    end
+    if observation and s.snapshot==latest and FF.UI and FF.UI.LiveReview then
+        FF.UI:LiveReview(s.op,list,p)
+    end
     return p,err
 end
 local function nativeFrame(s)

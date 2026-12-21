@@ -164,3 +164,68 @@ M.Record(partial,current,11000,"targeted")
 equal(#partial.history[2],1) -- unchecked is not vanished
 equal(partial.history[1][2].removed,2)
 print("Multi-category scope and missing item tests passed")
+
+local function possible(untilAt,remaining,high,scope)
+    local market=M.NewMarket()
+    local first,second={},{}
+    M.Add(first,1,"Ore",6,600,1,"Trade Goods")
+    M.Add(first,1,"Ore",10,2000,1,"Trade Goods")
+    first[1].lowPrice,first[1].lowUntil=100,untilAt
+    if remaining>0 then M.Add(second,1,"Ore",remaining,remaining*100,1,"Trade Goods") end
+    if high>0 then M.Add(second,1,"Ore",high,high*200,1,"Trade Goods") end
+    M.Record(market,first,10000,"all")
+    M.Record(market,second,11000,scope or "all")
+    return market.latest.possibleTotal
+end
+equal(possible(13000,0,10),6)
+equal(possible(13000,0,12),4)
+equal(possible(13000,0,16),0)
+equal(possible(13000,1,10),0)
+equal(possible(11000,0,10),0)
+equal(possible(nil,0,10),0)
+equal(possible(13000,0,10,"targeted"),0)
+print("Possible low-tier sales exclude expiry, relisting and incomplete scans")
+
+-- Exercise the full scan event path with an expiring tier, a missing time
+-- API, and two listings sharing a price with different durations.
+do
+    local now,frame,rows=500000,nil,{}
+    function time() return now end
+    function GetTime() return now end
+    function UnitFactionGroup() return "Horde" end
+    function GetCurrentRegion() return 3 end
+    function CreateFrame()
+        frame={RegisterEvent=function() end,SetScript=function(self,k,v) self[k]=v end}
+        return frame
+    end
+    SlashCmdList={}
+    local function noop() end
+    local app={Market=M,UI={SetStatus=noop,Refresh=noop,UpdateScanButton=noop,results={}}}
+    ForeverFlipCharacterDB={ruleset="Normal"}
+    C_Item={GetItemInfoInstant=function() return 1,nil,nil,nil,1,7 end}
+    C_AuctionHouse={
+        ReplicateItems=noop,GetNumReplicateItems=function() return #rows end,
+        GetReplicateItemInfo=function(i)
+            return "Ore",nil,1,1,nil,nil,nil,nil,nil,rows[i+1][1],nil,nil,nil,nil,nil,nil,42
+        end,
+        GetReplicateItemTimeLeft=function(i) return rows[i+1][2] end,
+        GetTimeLeftBandInfo=function(b) return ({1800,7200,43200})[b] end
+    }
+    assert(loadfile("ForeverFlip/Scanner.lua"))("ForeverFlip",app)
+    frame:OnEvent("ADDON_LOADED","ForeverFlip")
+    frame:OnEvent("AUCTION_HOUSE_SHOW")
+    local function scan(input)
+        rows=input;now=now+901
+        app:StartScan("full")
+        frame:OnEvent("REPLICATE_ITEM_LIST_UPDATE")
+        now=now+1;frame:OnUpdate()
+        assert(not app:IsScanning() and app.market.latest.at==now)
+        return app.market.latest.possibleTotal
+    end
+    equal(scan({{100,3},{100,1},{200,2}}),0)
+    equal(scan({{200,3},{300,2}}),0)
+    equal(scan({{300,2}}),1)
+    C_AuctionHouse.GetReplicateItemTimeLeft=nil
+    equal(scan({{100,3},{200,3}}),0)
+    equal(scan({{200,3}}),0)
+end

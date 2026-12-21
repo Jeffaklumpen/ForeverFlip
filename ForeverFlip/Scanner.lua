@@ -6,7 +6,7 @@ local ahOpen = false
 local lastAttempt = 0
 local openedFromAH = false
 
-local defaults = { minProfit = 1000, maxSpend = 100000, minSold = 0 }
+local defaults = { minProfit = 1000, maxSpend = 100000, minSold = 0, maxQuantity = 0 }
 
 function FF:Print(message)
     print("|cffffcd70ForeverFlip|r: " .. tostring(message))
@@ -148,6 +148,8 @@ local function finish()
     FF.db.lastSuccessfulScan = time()
     local message = string.format("Scan #%d: %d checked, %d included, %d unverified gear listings skipped.",
         FF.market.scans, s.num, s.includedRows, s.skippedGear)
+    local possible=FF.market.latest.possibleTotal or 0
+    if possible>0 then message=message.." Possibly sold: "..possible.." units." end
     stop(message)
     UI:Refresh(true)
     FF:Print(string.format("Scan complete: %d potential flips with current filters.", #(UI.results or M.Find(FF.market, FF.settings, GetMoney()))))
@@ -169,6 +171,18 @@ local function itemMetadata(s, id)
 end
 
 -- Returns false only if the listing data is incomplete. Bid-only listings are irrelevant.
+-- Replicate exposes coarse time bands without a persistent auction ID.
+-- Use the shorter possible duration for 0/1-based band numbering.
+local function minimumTime(index)
+    local ah=C_AuctionHouse
+    if not ah.GetReplicateItemTimeLeft or not ah.GetTimeLeftBandInfo then return 0 end
+    local ok,band=pcall(ah.GetReplicateItemTimeLeft,index)
+    if not ok or type(band)~="number" or band<2 or band>4 or band%1~=0 then return 0 end
+    local valid,seconds=pcall(ah.GetTimeLeftBandInfo,band-1)
+    if valid and type(seconds)=="number" and seconds>0 then return seconds end
+    return 0
+end
+
 local function addRow(s, index)
     local name, _, count, quality, _, _, _, _, _, buyout,
         _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
@@ -196,6 +210,13 @@ local function addRow(s, index)
     end
     if not M.HasName(name, itemID) then name = meta.name end
     M.Add(s.book, itemID, name, count, buyout, meta.icon, meta.category, quality)
+    local item=s.book[itemID]
+    local unit=math.ceil(buyout/count)
+    if item and not M.IsEquipment(meta.category) and (not item.lowPrice or unit<=item.lowPrice) then
+        local untilAt=s.requestTime+minimumTime(index)
+        item.lowUntil=item.lowPrice==unit and math.min(item.lowUntil,untilAt) or untilAt
+        item.lowPrice=unit
+    end
     if M.IsEquipment(meta.category) then s.gearRows[itemID] = (s.gearRows[itemID] or 0) + 1 end
     s.includedRows = s.includedRows + 1
     return true
@@ -302,6 +323,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         UI:Refresh(true)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ahOpen = false
+        if UI.restore then UI.restore:Hide(); UI.minimized=nil end
         if scan then stop("Auction house closed. Scan discarded.") end
         if openedFromAH and UI.frame then UI.frame:Hide() end
         openedFromAH = false

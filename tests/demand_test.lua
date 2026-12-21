@@ -125,3 +125,14 @@ assert(#M.Find(bookMarket,{maxSpend=100000,minProfit=26001},100000)==0)
 assert(not D:PriceCeiling(6,"Trade Goods","EU / PvP / Horde",time()))
 assert(not D:PriceCeiling(6,"Trade Goods",market,time()+86400))
 print("Recent sale ceiling, realistic discovery profit and live purchase recheck passed")
+
+local weak={id=1,units=1,sell=169,cost=100,category="Trade Goods"}
+FF.DemandImport.at=time()
+FF.DemandImport.key=market
+FF.DemandImport.items[1]={sold=900,hours=24,avg=180,sure=1}
+D:Enrich(weak,{levels={[100]=1}},market,time())
+assert(D.Presentation(weak)=="Uncertain")
+FF.DemandImport.items[1].sure=500
+FF.DemandImport.items[1].last=time()-7*3600
+D:Enrich(weak,{levels={[100]=1}},market,time())
+assert(D.Presentation(weak)=="Uncertain")

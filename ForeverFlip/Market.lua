@@ -344,7 +344,19 @@ function M.Watch(market,g,now,key)
     return w
 end
 
+-- Count only disappearing units at the cheapest price that also
+-- reduced total supply. A cancellation can produce the same pattern.
+function M.PossibleSold(previous,current,now)
+    if not previous or not previous.lowPrice or previous.hasOwn or M.IsEquipment(M.Category(previous))
+        or (previous.lowUntil or 0)<=now+60 then return 0 end
+    for price,n in pairs(current and current.levels or {}) do
+        if n>0 and price<=previous.lowPrice then return 0 end
+    end
+    return math.max(0,math.min(M.Total(previous)-M.Total(current),previous.levels[previous.lowPrice] or 0))
+end
+
 function M.Record(market, book, now, scope)
+    local possibleSales,possibleTotal={},0
     local old = market.latest
     if old and now <= old.at then return false end
     local dt = old and (now - old.at) or 0
@@ -371,6 +383,17 @@ function M.Record(market, book, now, scope)
             and not M.IsEquipment(M.Category(previous)) and (current or scope ~= "targeted") then
             row.removed = M.Removed(previous, current)
             row.seconds = actualDt
+            -- A whole low tier vanished before its earliest plausible expiry.
+            -- Require a net supply drop and no new cheaper tier. Never book
+            -- this as personal income or add it to the external daily volume.
+            if scope=="all" and old.scope=="all" then
+                local n=M.PossibleSold(previous,current,now)
+                if n>0 then
+                    row.possibleSold=n
+                    possibleSales[id]=n
+                    possibleTotal=possibleTotal+n
+                end
+            end
         end
         history[#history + 1] = row
     end
@@ -381,7 +404,7 @@ function M.Record(market, book, now, scope)
         if #history == 0 then market.history[id] = nil end
     end
     M.UpdateWatch(market,book,now,scope)
-    market.latest = { at = now, book = book, scope = scope or "trade" }
+    market.latest = { at = now, book = book, scope = scope or "trade", possibleSales=possibleSales, possibleTotal=possibleTotal }
     market.scans = (market.scans or 0) + 1
     return true
 end
@@ -508,7 +531,34 @@ end
 -- historical median of previous cheapest prices when 3+ samples exist.
 -- Before then, reject unusually large gaps (> 2x estimated sale price relative
 -- to buy price) and thin comparison tiers instead of presenting outliers as bargains.
-function M.Find(market, settings, money, background)
+local function fits(settings,n)
+    return (settings.maxQuantity or 0)==0 or n<=settings.maxQuantity
+end
+
+function M.LiveResult(entry,settings,money,plan,checked)
+    local op=entry.op
+    if not checked then
+        local ceiling=FF.Demand and FF.Demand:PriceCeiling(op.id,op.category,FF.marketKey,time())
+        plan=FF.Trading.Plan(op,entry.rows,settings,money,ceiling)
+    end
+    if not plan or not fits(settings,plan.qty) then return end
+    local r,item={},{levels={}}
+    for k,v in pairs(op) do r[k]=v end
+    for _,row in ipairs(entry.rows) do
+        local unit=math.ceil(row.total/row.qty)
+        item.levels[unit]=(item.levels[unit] or 0)+row.qty
+    end
+    r.units,r.cost,r.buy,r.sell,r.net,r.roi=plan.qty,plan.cost,plan.cap,plan.sell,plan.net,plan.roi
+    r.low,r.observedAt,r.supply=M.Prices(item)[1],entry.at,M.Total(item)
+    r.smartLimit,r.smartReason,r.overLimit,r.held,r.position=plan.smartLimit,plan.smartReason,plan.overLimit,plan.held,plan.position
+    if not r.vendor then
+        if FF.Demand then FF.Demand:Enrich(r,item,FF.marketKey,time()) end
+        if (settings.minSold or 0)>(r.soldPerDay or 0) then return end
+    end
+    return r
+end
+
+function M.Find(market, settings, money, background,live)
     if not market or not market.latest then return {} end
     local latest = market.latest
     local results = {}
@@ -522,8 +572,14 @@ function M.Find(market, settings, money, background)
         local category = M.Category(item)
         local prices = not item.hasOwn and M.Selected(settings, category) and M.Prices(item) or {}
         local vendor=M.VendorOffer(id,item,prices,cap,settings.minProfit or 1000,latest.at,latest,background)
-        if vendor then
-            results[#results+1]=vendor
+        if live and live[id] then
+            local r=M.LiveResult(live[id],settings,money)
+            if r then
+                results[#results+1]=r
+                if r.overLimit then caution=caution+1 end
+            end
+        elseif vendor then
+            if fits(settings,vendor.units) then results[#results+1]=vendor end
         elseif #prices >= 2 then
             local low, nextPrice = prices[1], prices[2]
             local qty = item.levels[low]
@@ -553,7 +609,7 @@ function M.Find(market, settings, money, background)
             -- The demand-derived size is advice, not a second hidden
             -- budget. Keep priced opportunities visible and flag them.
             local overLimit=limit~=nil and qty>limit
-            if eligible then
+            if eligible and fits(settings,qty) then
                 local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
                 local result = {
                     id = id, name = M.DisplayName(item.name, id), icon = item.icon,

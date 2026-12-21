@@ -49,7 +49,7 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
         local qty,cost,cap,stacks=0,0,nil,{}
         for _,unit in ipairs(prices) do
             local t=tiers[unit]
-            if unit>op.buy or unit>=sell or t.own>0 or qty>=op.units then break end
+            if unit>op.buy or unit>=sell or t.own>0 then break end
             if #t.stacks>0 then
                 -- WoW confirms a single item auction at a time.
                 table.sort(t.stacks,function(x,y) return x.id<y.id end)
@@ -60,7 +60,7 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
                 end
                 break
             end
-            local take=math.min(t.qty,op.units-qty,math.floor((budget-cost)/unit))
+            local take=math.min(t.qty,math.floor((budget-cost)/unit))
             if take<=0 then break end
             qty,cost,cap=qty+take,cost+take*unit,unit
         end
@@ -958,6 +958,44 @@ function L:SaleInvoices(p,expectedQty,selected)
     end
     return matches
 end
+-- Attribute cost as units sell, using exactly the rounding in Realized.
+-- Sale and fee records are the source of truth, so Undo also fixes the chart.
+function L:ProfitSeries(now,days)
+    local events,first={},now
+    local db=self:DB()
+    for _,p in ipairs(db and db.lots or {}) do
+        local sold,allocated=0,0
+        for _,entry in ipairs(p.sales or {}) do
+            sold=sold+(entry.qty or 0)
+            local cost=math.floor(p.cost*sold/p.qty)
+            local at=entry.at or p.at or now
+            events[#events+1]={at=at,net=(entry.net or 0)-(entry.fee or 0)-(cost-allocated),qty=entry.qty or 0}
+            allocated=cost
+            first=math.min(first,at)
+        end
+    end
+    local span=days and days*86400 or math.max(86400,now-first)
+    local start=now-span
+    local n=days or math.min(60,math.max(1,math.ceil(span/86400)))
+    local series={total=0,qty=0,count=0,low=0,high=0}
+    for i=0,n do series[i+1]={at=math.floor(start+i*span/n),change=0,value=0} end
+    for _,e in ipairs(events) do
+        if e.at>=start and e.at<=now then
+            local index=math.max(1,math.min(n,math.ceil((e.at-start)*n/span)))+1
+            series[index].change=series[index].change+e.net
+            series.qty=series.qty+e.qty
+            series.count=series.count+1
+        end
+    end
+    for _,point in ipairs(series) do
+        series.total=series.total+point.change
+        point.value=series.total
+        series.low=math.min(series.low,point.value)
+        series.high=math.max(series.high,point.value)
+    end
+    return series
+end
+
 function L:Stats()
     local d=self:DB()
     local s={open=0,closed=0,invested=0,realized=0,pending=0}

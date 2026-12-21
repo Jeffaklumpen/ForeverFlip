@@ -300,75 +300,80 @@ function UI:BuildTradeTooltip()
     f.sell=tooltipValue(f,"Suggested each", -250)
     text(f,"RISK & DEMAND",16,-278,245,13,C.goldBright)
     f.score=tooltipValue(f,"Score", -298)
-    f.outlook=tooltipValue(f,"Likely selling speed", -320)
-    f.activity=tooltipValue(f,"Estimated sold / day", -342)
-    f.avg=tooltipValue(f,"Recent avg. sale price", -364)
-    f.stockLimit=tooltipValue(f,"Recommended quantity",-386)
-    f.activityHint=text(f,"",16,-414,358,13,C.muted)
-    f.activityHint:SetWordWrap(true); f.activityHint:SetHeight(43)
-    f.source=text(f,"",16,-463,358,11,C.muted)
-    f.source:SetWordWrap(true); f.source:SetHeight(34)
-    f.history=text(f,"",16,-533,358,14,C.green,"LEFT",true)
-    f.footer=text(f,"Hold Shift: score details  |  Click: live prices",16,-512,358,12,C.goldBright)
+    f.summary=text(f,"",16,-322,358,14,C.text)
+    f.summary:SetWordWrap(true); f.summary:SetHeight(38)
+    f.outlook=tooltipValue(f,"Selling speed",-366)
+    f.avg=tooltipValue(f,"Avg. AH sale price",-389)
+    f.confirmed=tooltipValue(f,"Confirmed sold",-412,C.goldBright)
+    f.activity=tooltipValue(f,"Est. sold / day",-435)
+    f.hour=tooltipValue(f,"Est. sold / hour",-458)
+    f.minute=tooltipValue(f,"Est. sold / min",-481)
+    f.localSales=text(f,"",16,-506,358,13,C.muted)
+    f.history=text(f,"",16,-529,358,14,C.green,"LEFT",true)
+    f.footer=text(f,"",16,-555,358,12,C.goldBright)
     f:Hide()
     self.tradeTooltip=f
     return f
 end
 
--- Shift replaces the compact tooltip with an audit of the same score.
--- Use one non-interactive, screen-clamped frame and reuse its rows.
+local function shortReason(r)
+    if r.vendor then return "Sell to a vendor. AH demand does not affect profit." end
+    local d,t=r.demand,r.scoreBreakdown
+    if not d then return "Too little recent data to judge demand." end
+    if d.daily==0 then return "No recent sales were detected." end
+    if d.priceRisk then return "Recent buyers paid much less than this price." end
+    if r.overLimit then
+        if (r.held or 0)>0 and r.smartLimit==0 then return "You may already hold enough for recent demand." end
+        if t and t.rivals and t.rivals>d.daily then return "Heavy competition could leave your stock unsold." end
+        return "You may struggle to sell this many."
+    end
+    if d.age>43200 then return "The sales data is over 12 hours old." end
+    if d.last and time()-d.last>21600 then return "The last recorded sale was over six hours ago." end
+    if not d.avg then return "No recent sale price to compare against." end
+    if t and t.components then
+        local c=t.components
+        if r.observedAt and time()-r.observedAt>7200 then return "The scan is old. Prices may have changed." end
+        if d.sold<3 then return "Too few recent sales to judge demand." end
+        if c[2].points<10 then return "A small price cut could wipe out the profit." end
+        if t.days>1 then return "There is a lot of stock for the current demand." end
+        if c[3].points<9 then return "Prices vary widely or your target is high." end
+        if d.nc or not d.sure or d.sure==0 then return "Sales are estimated only. Demand is uncertain." end
+        if d.sure<d.sold*.25 then return "Few of the estimated sales are confirmed." end
+        if c[1].points>=32 and c[2].points>=20 then return "Strong demand and room to lower your price." end
+        if c[2].points>=20 then return "Good margin, but selling may take time." end
+        return "Demand looks reasonable, but watch the margin."
+    end
+    return "Check recent prices before buying."
+end
+
+local function capText(reason)
+    if reason:find("ROI") then return "Small profit margin" end
+    if reason:find("recommended") or reason:find("Quantity") then return "Too many units for demand" end
+    if reason:find("Price spread") then return "Prices have moved sharply" end
+    if reason:find("would not cover") then return "Loss at the average sale price" end
+    return reason
+end
+
 function UI:BuildScoreTooltip()
     if self.scoreTooltip then return self.scoreTooltip end
     local f=CreateFrame("Frame",nil,UIParent,"BackdropTemplate")
-    f:SetSize(730,720)
-    f:SetFrameStrata("TOOLTIP")
-    f:SetClampedToScreen(true)
-    f:EnableMouse(false)
+    f:SetSize(470,380); f:SetFrameStrata("TOOLTIP"); f:SetClampedToScreen(true); f:EnableMouse(false)
     surface(f,C.root,C.gold,"Ornate")
-    f.itemIcon=f:CreateTexture(nil,"ARTWORK")
-    f.itemIcon:SetSize(40,40); f.itemIcon:SetPoint("TOPLEFT",f,"TOPLEFT",15,-14)
-    f.itemIcon:SetTexCoord(.07,.93,.07,.93)
-    f.itemName=text(f,"",65,-13,645,18,C.goldBright,"LEFT",true)
-    text(f,"Why this score?  |  Release Shift for overview",65,-37,645,13,C.muted)
-    f.total=text(f,"",16,-65,698,22,C.goldBright,"LEFT",true)
-    f.calculation=text(f,"",16,-94,698,14,C.muted)
-    f.calculation:SetWordWrap(true); f.calculation:SetHeight(32)
+    f.itemName=text(f,"",18,-14,434,18,C.goldBright,"LEFT",true)
+    f.total=text(f,"",18,-43,434,20,C.green,"LEFT",true)
     f.factors=CreateFrame("Frame",nil,f); f.factors:SetAllPoints(f)
-    text(f.factors,"What affects the score",16,-128,490,14,C.goldBright)
-    text(f.factors,"Earned / max",535,-128,95,13,C.goldBright,"RIGHT")
-    text(f.factors,"Not earned",632,-128,82,13,C.goldBright,"RIGHT")
-    divider(f.factors,16,-146,698)
     f.parts={}
-    for i=1,4 do
-        local y=-151-(i-1)*122
-        local row=CreateFrame("Frame",nil,f.factors)
-        row:SetSize(698,118); row:SetPoint("TOPLEFT",f.factors,"TOPLEFT",16,y)
-        local bg=row:CreateTexture(nil,"BACKGROUND")
-        bg:SetAllPoints(row); bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
-        local part={}
-        part.name=text(row,"",10,-5,496,16,C.goldBright,"LEFT",true)
-        part.meaning=text(row,"",10,-25,496,13,C.text)
-        part.meaning:SetWordWrap(true); part.meaning:SetHeight(28)
-        part.detail=text(row,"",10,-54,496,13,C.muted)
-        part.detail:SetWordWrap(true); part.detail:SetHeight(30)
-        part.formula=text(row,"",10,-84,496,12,C.muted)
-        part.formula:SetWordWrap(true); part.formula:SetHeight(33)
-        part.points=text(row,"",519,-8,95,19,C.green,"RIGHT")
-        part.missing=text(row,"",616,-9,73,16,C.warning,"RIGHT")
-        f.parts[i]=part
+    for i,label in ipairs({"Demand & competition","Profit margin","Price stability","Sales evidence"}) do
+        local y=-78-(i-1)*60
+        divider(f.factors,18,y+4,434)
+        text(f.factors,label,18,y-3,305,16,C.text,"LEFT",true)
+        f.parts[i]={points=text(f.factors,"",323,y-3,129,16,C.goldBright,"RIGHT",true),
+            detail=text(f.factors,"",18,y-26,434,14,C.muted)}
     end
-    f.rules=CreateFrame("Frame",nil,f); f.rules:SetAllPoints(f)
-    text(f.rules,"Extra safety limits",16,-642,490,15,C.goldBright)
-    text(f.rules,"Max score",535,-643,95,13,C.muted,"RIGHT")
-    text(f.rules,"Deduction",632,-643,82,13,C.muted,"RIGHT")
-    divider(f.rules,16,-662,698)
-    f.noCaps=text(f.rules,"No extra safety limits.",16,-670,698,14,C.muted)
-    f.caps={}
-    f.notice=text(f,"",16,-135,698,15,C.muted)
-    f.notice:SetWordWrap(true); f.notice:SetHeight(74)
-    f.footer=text(f,"",16,-1,698,12,C.muted)
-    f.footer:ClearAllPoints(); f.footer:SetPoint("BOTTOMLEFT",f,"BOTTOMLEFT",16,12)
-    f:Hide()
+    f.limit=text(f.factors,"",18,-322,434,14,C.warning)
+    f.limit:SetWordWrap(true); f.limit:SetHeight(40)
+    f.notice=text(f,"",18,-78,434,15,C.muted)
+    f.notice:SetWordWrap(true); f.notice:SetHeight(52)
     self.scoreTooltip=f
     return f
 end
@@ -376,72 +381,35 @@ end
 function UI:ShowScoreTooltip(row)
     local r=row.result
     local f=self:BuildScoreTooltip()
-    local name,icon=self:ResolveItem(r,true)
-    f.itemName:SetText(name); f.itemIcon:SetTexture(icon)
+    local name=self:ResolveItem(r,true)
+    f.itemName:SetText(name)
     local score,label,tone=FF.Demand.ScorePresentation(r)
-    f.total:SetText(score=="-" and ("Score: Unknown"..(label=="Unknown" and "" or ("  |  "..label))) or ("Score: "..score.."/100  |  "..label))
+    f.total:SetText(score=="-" and "Score: Unknown" or (score.."/100  |  "..label))
     f.total:SetTextColor(unpack(C[tone] or C.muted))
-    local trace=r.scoreBreakdown
-    local height
-    if trace and trace.kind=="scored" then
-        f.factors:Show(); f.rules:Show(); f.notice:Hide()
-        f.calculation:SetText(string.format("Base: %.2f -> %d rounded  |  Not earned: %.2f  |  Caps: -%d",trace.raw,trace.base,math.max(0,100-trace.raw),trace.base-trace.final))
-        for i,part in ipairs(trace.components) do
-            local fields=f.parts[i]
-            fields.name:SetText(part.label); fields.meaning:SetText(part.meaning)
-            fields.detail:SetText(part.detail); fields.formula:SetText(part.formula)
-            fields.points:SetText(string.format("%.2f / %g",part.points,part.max))
-            fields.points:SetTextColor(unpack(part.points>0 and C.green or C.muted))
-            local missing=math.max(0,part.max-part.points)
-            fields.missing:SetText(missing>=.005 and string.format("-%.2f",missing) or "0.00")
-            fields.missing:SetTextColor(unpack(missing>=.005 and C.warning or C.muted))
+    local t,d=r.scoreBreakdown,r.demand
+    if t and t.kind=="scored" then
+        f.factors:Show(); f.notice:Hide()
+        local e=r.priceEvidence or {}
+        local reasons={
+            string.format("%s/day  |  Buy %d  |  Held %d  |  Competing %d",FF.Demand.Rate(d.daily),r.units,r.held or 0,t.rivals),
+            string.format("%.1f%% profit after fees using the lower sale price",t.buffer*100),
+            t.priceFit<t.historical and (d.avg and "Target above recent sales" or "No average sale price")
+                or (e.spread and string.format("%.1f%% price range across %d scans",e.spread*100,e.count) or "Limited price history"),
+            string.format("%g hours tracked, %s, %.1fh old",d.hours,not d.nc and d.sure and (d.sure.."/"..d.sold.." confirmed") or "estimates only",d.age/3600)}
+        for i,part in ipairs(t.components) do
+            f.parts[i].points:SetText(string.format("%.2f / %g",part.points,part.max))
+            f.parts[i].detail:SetText(reasons[i])
         end
-        for i,cap in ipairs(trace.caps) do
-            if not f.caps[i] then
-                local y=-668-(i-1)*28
-                local fields={}
-                fields.name=text(f.rules,"",16,y,510,13,C.text)
-                fields.name:SetWordWrap(true); fields.name:SetHeight(27)
-                fields.limit=text(f.rules,"",535,y-3,95,14,C.muted,"RIGHT")
-                fields.loss=text(f.rules,"",632,y-3,82,15,C.warning,"RIGHT")
-                f.caps[i]=fields
-            end
-            local fields=f.caps[i]
-            fields.name:SetText(cap.reason)
-            fields.limit:SetText(tostring(cap.max).."/100")
-            fields.loss:SetText(cap.lost>0 and ("-"..cap.lost) or "0")
-            fields.loss:SetTextColor(unpack(cap.lost>0 and C.risk or C.muted))
-            fields.name:Show(); fields.limit:Show(); fields.loss:Show()
-        end
-        for i=#trace.caps+1,#f.caps do
-            local fields=f.caps[i]
-            fields.name:Hide(); fields.limit:Hide(); fields.loss:Hide()
-        end
-        if #trace.caps==0 then f.noCaps:Show() else f.noCaps:Hide() end
-        height=math.max(725,668+#trace.caps*28+40)
-        f.footer:SetText("A safety limit only deducts points above its maximum. Values rounded for display.")
+        local why
+        for _,cap in ipairs(t.caps) do if cap.lost>0 then why=capText(cap.reason) end end
+        f.limit:SetText(why and (t.base.." points, capped at "..t.final.."   |   "..why) or "")
+        f:SetHeight(why and 376 or 329)
     else
-        f.factors:Hide(); f.rules:Hide(); f.notice:Show()
-        if trace and trace.kind=="zero" then
-            f.calculation:SetText("Rule: no recent sales sets Score to 0.")
-            f.notice:SetText("The weighted score is not calculated when no recent sales were detected.")
-        else
-            f.calculation:SetText("Not enough usable data to assign points.")
-            f.notice:SetText((trace and trace.reason or "No score breakdown is available.")..
-                (trace and trace.note and ("\n"..trace.note) or ""))
-        end
-        height=238
-        f.footer:SetText("Unknown is not a score of zero.")
-        if trace and trace.kind=="zero" then f.footer:SetText("This score is a market risk estimate, not a sale guarantee.") end
+        f.factors:Hide(); f.notice:Show()
+        f.notice:SetText(t and t.reason or shortReason(r)); f:SetHeight(146)
     end
-    f:SetHeight(height)
-    -- Fit the longest set of caps to the user's UI dimensions instead of
-    -- overflowing the screen or requiring scrolling away from the item.
-    local scale=math.min(1,math.max(.25,(UIParent:GetHeight()-24)/height),math.max(.25,(UIParent:GetWidth()-24)/730))
-    f:SetScale(scale)
-    f:ClearAllPoints()
-    f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5)
-    f:Show()
+    f:SetScale(math.min(1,(UIParent:GetHeight()-24)/f:GetHeight(),(UIParent:GetWidth()-24)/470))
+    f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5); f:Show()
 end
 
 function UI:UpdateTradeTooltipMode(force)
@@ -467,23 +435,31 @@ function UI:ShowTradeTooltip(row)
     local name,icon=self:ResolveItem(r,true)
     f.itemName:SetText(name)
     f.itemIcon:SetTexture(icon)
-    f.itemMeta:SetText("AH  |  "..(r.samples or 0).." price scans"..(r.saleCapped and "  |  Sale cap" or ""))
+    f.itemMeta:SetText("AH  |  "..(r.category or ""))
     local history=self.profitHistory and self.profitHistory[r.id]
-    f:SetHeight(history and 563 or 536)
+    local possible=FF.market and FF.market.latest and FF.market.latest.possibleSales
+    local localQty=possible and possible[r.id]
+    local extra=localQty and 23 or 0
+    f.history:ClearAllPoints()
+    f.history:SetPoint("TOPLEFT",f,"TOPLEFT",16,-506-extra)
+    if history then extra=extra+23 end
+    f.footer:ClearAllPoints()
+    f.footer:SetPoint("TOPLEFT",f,"TOPLEFT",16,-510-extra)
+    f:SetHeight(541+extra)
+    f:SetScale(math.min(1,(UIParent:GetHeight()-24)/f:GetHeight(),(UIParent:GetWidth()-24)/390))
     if history then
         f.history:SetText("My Flips   |   "..history.sold.." sold   |   +"..money(history.profit).." net")
         f.history:Show()
     else f.history:Hide() end
     f.net:SetText("+"..money(r.net))
     f.quantity:SetText(tostring(r.units).." units")
-    f.stockLimit:SetText(r.smartLimit and (r.smartLimit.." units"..((r.held or 0)>0 and (" | "..r.held.." held") or "")) or "-")
-    f.stockLimit:SetTextColor(unpack(r.overLimit and C.warning or C.text))
+    f.summary:SetText(shortReason(r))
     f.footer:SetText(r.vendor and "Click to check live prices" or "Hold Shift: score details  |  Click: live prices")
     f.buy:SetText(r.vendor and r.low~=r.buy and (money(r.low).." - "..money(r.buy)) or money(r.buy))
     f.cost:SetText(money(r.cost))
     f.sell:SetText(money(r.sell))
-    local d=r.demand
-    local outlook,tone,hint=FF.Demand.Presentation(r)
+    local d=r.demand or (r.vendor and FF.Demand:Lookup(r.id,r.category,FF.marketKey,time()))
+    local outlook,tone=FF.Demand.Presentation(r)
     local score,label,scoreTone=FF.Demand.ScorePresentation(r)
     f.score:SetText(score=="-" and "Unknown" or score.."/100  "..label)
     f.score:SetTextColor(unpack(C[scoreTone] or C.muted))
@@ -491,14 +467,18 @@ function UI:ShowTradeTooltip(row)
     f.outlook:SetTextColor(unpack(C[tone] or C.muted))
     f.activity:SetText(d and FF.Demand.Rate(d.daily) or "-")
     f.avg:SetText(d and d.avg and money(d.avg) or "-")
-    f.activityHint:SetText(r.scoreReason or hint)
-    f.source:SetText(d and ("Score is a risk estimate, not a guarantee. auctionhouse.tk.gg | "..math.floor(d.age/3600).."h old.")
-        or "Sales are estimated separately from live AH prices.")
+    local function rate(n)
+        if n==0 then return "0" end
+        if n<.01 then return "<0.01" end
+        return string.format("~%.2f",n):gsub("0+$",""):gsub("%.$","")
+    end
+    f.confirmed:SetText(d and not d.nc and d.sure and (d.sure.." in "..d.hours.."h") or "-")
+    f.hour:SetText(d and rate(d.daily/24) or "-")
+    f.minute:SetText(d and rate(d.daily/1440) or "-")
+    f.localSales:SetText(localQty and ("Possibly sold since prior scan: "..localQty) or "")
     if r.vendor then
         f.itemMeta:SetText("VENDOR  |  "..r.category)
         f.score:SetText("N/A")
-        f.activityHint:SetText("Sell to an NPC for "..money(r.sell*r.units).." total. No AH selling fee or deposit.")
-        f.source:SetText("After selling, confirm the quantity in My Flips > Sold to vendor.")
     end
     f:ClearAllPoints()
     f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5)
@@ -614,12 +594,24 @@ function UI:Build()
     divider(f,3,-122,1354)
     self.discoverTab=button(f,"Discover",417,-38,144,46,function() UI:SwitchTab("discover") end)
     self.ledgerTab=button(f,"My Flips",573,-38,136,46,function() UI:SwitchTab("ledger") end)
-    self.settingsTab=button(f,"Settings",719,-38,126,46,function()
+    self.profitTab=button(f,"Profit",719,-38,119,46,function() UI:SwitchTab("profit") end)
+    self.settingsTab=button(f,"Settings",848,-38,126,46,function()
         if UI.settingsPanel:IsShown() then UI.settingsPanel:Hide()
         else UI.settingsPanel:SetFrameLevel(f:GetFrameLevel()+40);UI.settingsPanel:Show() end
     end)
-    self.discoverTab.ffTab=true;self.ledgerTab.ffTab=true;self.settingsTab.ffTab=true
+    self.discoverTab.ffTab=true;self.ledgerTab.ffTab=true;self.profitTab.ffTab=true;self.settingsTab.ffTab=true
     refreshButton(self.settingsTab)
+    self.minimize=button(f,"Minimize",1183,-13,130,32,function()
+        UI.minimized=true
+        f:Hide()
+        UI.restore:Show()
+    end)
+    tooltip(self.minimize,"Minimize",{"Return to the Auction House. Click ForeverFlip to resume."})
+    self.restore=button(UIParent,"ForeverFlip",0,0,142,38,function() UI:Show() end,true)
+    self.restore:ClearAllPoints()
+    self.restore:SetPoint("TOP",UIParent,"TOP",0,-36)
+    self.restore:SetFrameStrata("DIALOG")
+    self.restore:Hide()
     button(f,"X",1322,-13,28,30,function() f:Hide() end)
     local discover=CreateFrame("Frame",nil,f)
     discover:SetAllPoints(f)
@@ -637,13 +629,15 @@ function UI:Build()
     self.goldMetric=metric(discover,776,-148,245,"Available gold",money(GetMoney()),C.goldBright,"Gold")
 
     local s=FF.settings
-    self.budget=edit(discover,"Max spend / flip",15,-276,225,M.MoneyInput(s.maxSpend),
+    self.budget=edit(discover,"Max spend / flip",15,-276,190,M.MoneyInput(s.maxSpend),
         {"Maximum total cost of one flip.","Examples: 2g, 50s, 1g 25s. A bare number means gold."})
-    self.profit=edit(discover,"Minimum profit",260,-276,245,M.MoneyInput(s.minProfit),
+    self.profit=edit(discover,"Minimum profit",220,-276,180,M.MoneyInput(s.minProfit),
         {"Minimum estimated total net profit.","Examples: 50s, 2g, 1g 25s. A bare number means silver."})
-    self.minSold=edit(discover,"Min sold / day",518,-276,245,s.minSold or 0,
+    self.minSold=edit(discover,"Min sold / day",415,-276,175,s.minSold or 0,
         {"AH flips only. Vendor sales do not depend on demand.","Enter 0 to allow unknown sales data, or e.g. 10 to require at least 10 estimated sales per day."})
-    button(discover,"Apply filters",776,-274,245,42,function() UI:Apply() end,true)
+    self.maxQty=edit(discover,"Max quantity",605,-276,176,s.maxQuantity or 0,
+        {"Hide flips above this quantity. Use 0 for no limit."})
+    button(discover,"Apply filters",796,-274,225,42,function() UI:Apply() end,true)
     self.demandStatus=text(discover,"",15,-323,735,12,C.muted)
     self.scanScope=text(discover,"",760,-323,255,12,C.muted,"RIGHT")
 
@@ -687,7 +681,7 @@ function UI:Build()
         h:SetScript("OnClick",function() UI:SortBy(current.key) end)
         h:SetScript("OnEnter",function(self) self.label:SetTextColor(unpack(C.goldBright)) end)
         h:SetScript("OnLeave",function() UI:UpdateSortHeaders() end)
-        if current.key=="units" then tooltip(h,"Recommended quantity",{"Your budget limits cost. Sales, competition and tracked stock determine the recommended quantity. Larger opportunities require review.","The complete cheap price tier must still be profitable."}) end
+        if current.key=="units" then tooltip(h,"Quantity",{"Units in this flip. Set Max quantity to hide larger flips."}) end
         if current.key=="flipScore" then tooltip(h,"Safety score (0-100)",{
             "Vendor flips have no AH score and appear first in descending score order.",
             "Demand & competition 40p | Margin 25p | Price stability 20p | Sales reliability 15p.",
@@ -747,9 +741,10 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.21-alpha",29,-810,260,14,C.muted)
+    text(f,"0.8.0-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
+    self:BuildProfit(f)
     self:SwitchTab("discover")
     self.page = 1
     local elapsed,watchElapsed = 0,0
@@ -759,7 +754,7 @@ function UI:Build()
         watchElapsed=watchElapsed+dt
         if elapsed >= 1 then
             elapsed=0; UI:UpdateScanButton()
-            if UI.vendorDirty and UI.page==1 and UI.discoverScroll.offset==0 and UI.currentTab~="ledger" and not FF:IsScanning()
+            if UI.vendorDirty and UI.page==1 and UI.discoverScroll.offset==0 and UI.currentTab=="discover" and not FF:IsScanning()
                 and not UI.hoverRow and not (FF.Buy and FF.Buy.active) then
                 UI:Refresh(false,true)
             end
@@ -778,12 +773,20 @@ end
 function UI:Apply()
     local budget = M.ParseMoney(self.budget:GetText(), "g")
     local profit = M.ParseMoney(self.profit:GetText(), "s")
+    local input=self.maxQty:GetText():gsub("%s","")
+    local maximum=tonumber(input=="" and "0" or input)
+    if not maximum or maximum<0 or maximum>1000000000 or maximum%1~=0 then
+        FF:Print("Max quantity must be a whole number. Use 0 for no limit.")
+        return false
+    end
     local minSold = tonumber((self.minSold:GetText():gsub(",", ".")))
     if not budget or not profit or not minSold or minSold<0 or minSold>1000000000 or minSold~=minSold then
         FF:Print("Enter amounts like 1g 25s, 50s or 2g. Minimum sold/day must be a non-negative number.")
         return false
     end
     local s = FF.settings
+    s.maxQuantity=maximum
+    self.maxQty:SetText(tostring(maximum)); self.maxQty:ClearFocus()
     s.minProfit, s.maxSpend, s.minSold = profit, budget, minSold
     self.minSold:SetText(tostring(minSold))
     self.minSold:ClearFocus()
@@ -865,7 +868,31 @@ function UI:Refresh(reset,background)
         refreshButton(b)
     end
     local available = GetMoney()
-    self.results,self.smartCaution = M.Find(FF.market, s, available, background)
+    if self.liveSnapshot~=latest then self.liveSnapshot,self.liveRows=latest,{} end
+    self.results,self.smartCaution = M.Find(FF.market, s, available, background,self.liveRows)
+    self:RankResults(reset)
+    self:UpdateScanButton()
+    if self.ledgerPanel then self:RefreshLedger() end
+end
+
+-- Keep live reviews separate from saved full scans and price history.
+function UI:LiveReview(op,rows,plan)
+    if not self.frame or not FF.market or not FF.market.latest or self.liveSnapshot~=FF.market.latest or not self.liveRows then return end
+    local entry={op=op,rows=rows,at=time()}
+    self.liveRows[op.id]=entry
+    for i,r in ipairs(self.results) do
+        if r.id==op.id then table.remove(self.results,i); break end
+    end
+    local r=M.LiveResult(entry,FF.settings,GetMoney(),plan,true)
+    if r then self.results[#self.results+1]=r end
+    self.smartCaution=0
+    for _,v in ipairs(self.results) do if v.overLimit then self.smartCaution=self.smartCaution+1 end end
+    self.scanScope:SetText("Live prices checked")
+    self:RankResults(false)
+end
+
+function UI:RankResults(reset)
+    local s,available=FF.settings,GetMoney()
     if (self.smartCaution or 0)>0 then
         self.scanScope:SetText(self.smartCaution.." need quantity review")
     end
@@ -878,8 +905,6 @@ function UI:Refresh(reset,background)
     if reset then self.page=1; self.discoverScroll.offset=0 end
     self:UpdateSortHeaders()
     self:Render()
-    self:UpdateScanButton()
-    if self.ledgerPanel then self:RefreshLedger() end
 end
 
 function UI:Render()
@@ -933,8 +958,11 @@ function UI:Show()
         if FF.Buy and FF.Buy.active then FF.Buy:Cancel() end
     end
     self:Build()
+    self.restore:Hide()
+    local resume=self.minimized
+    self.minimized=nil
     if FF.MailTracker then FF.MailTracker:Process() end
-    self:Refresh(true)
+    self:Refresh(not resume)
     self.frame:SetFrameLevel(150)
     self.frame:Show()
     if FF.character and not M.IsRuleset(FF.character.ruleset) then self.settingsPanel:Show()
@@ -1087,7 +1115,9 @@ function UI:RefreshReview()
         self.reviewAction:Disable()
     else
         if observation then
-            if observation.smartLimit then
+            if (observation.possibleSold or 0)>0 then
+                self.reviewNote:SetText("Possibly sold: "..observation.possibleSold.." at the lowest price. Cancellations are possible.")
+            elseif observation.smartLimit then
                 self.reviewNote:SetText("Recommended: "..observation.smartLimit.." units. Budget: "..money(observation.budget)..".")
             else self.reviewNote:SetText("Live stock: "..money(observation.availableCost).." at scan price. Budget: "..money(observation.budget)..".") end
         else self.reviewNote:SetText("WoW requires its own purchase confirmation.") end
@@ -1162,11 +1192,109 @@ local function signedMoney(n)
     if n==nil then return "-" end
     return (n>=0 and "+" or "-")..money(math.abs(n))
 end
+function UI:BuildProfit(parent)
+    local pane=panel(parent,15,-149,1330,630,C.root,C.line,"Table")
+    self.profitPanel=pane
+    self.profitDays=30
+    self.profitTotal=metric(pane,16,-14,392,"Net profit in period","-",C.green,"Profit")
+    self.profitUnits=metric(pane,424,-14,342,"Units sold","0",C.text,"Tag")
+    self.profitAll=metric(pane,782,-14,532,"All-time profit","-",C.goldBright,"Gold")
+    text(pane,"Cumulative profit",30,-126,350,23,C.goldBright,"LEFT",true)
+    self.periodButtons={}
+    for i,n in ipairs({7,30,0}) do
+        local days=n
+        local b=button(pane,n==0 and "All time" or n.." days",936+(i-1)*127,-115,119,38,function()
+            UI.profitDays=days; UI:RefreshProfit()
+        end)
+        self.periodButtons[n]=b
+    end
+    local plot=panel(pane,17,-169,1296,416,C.surface,C.line,"Card")
+    self.plot=plot
+    plot.lines,plot.dots,plot.labels,plot.axis={},{},{},{}
+    for i=0,4 do
+        divider(plot,155,-35-i*82,1100):SetColorTexture(.38,.43,.34,.32)
+        plot.axis[i]=text(plot,"",8,-25-i*82,132,14,C.muted,"RIGHT")
+    end
+    plot.zero=divider(plot,155,0,1100)
+    for i=1,7 do plot.labels[i]=text(plot,"",0,0,76,13,C.muted,"CENTER") end
+    plot.empty=text(plot,"No sales or fees recorded for this period.",200,-175,900,20,C.muted,"CENTER")
+    self.profitHint=text(pane,"",32,-595,1260,15,C.muted)
+    pane:Hide()
+end
+
+local function chartDate(at)
+    return date and date("%d %b",at) or tostring(math.floor(at/86400))
+end
+function UI:RefreshProfit()
+    local l=FF.Ledger
+    if not l or not self.plot then return end
+    local days,plot=self.profitDays,self.plot
+    local series=l:ProfitSeries(time(),days>0 and days or nil)
+    self.profitTotal:SetText(signedMoney(series.total))
+    self.profitTotal:SetTextColor(unpack(series.total>=0 and C.green or C.risk))
+    self.profitUnits:SetText(tostring(series.qty))
+    self.profitAll:SetText(signedMoney(l:Stats().realized))
+    for n,b in pairs(self.periodButtons) do b.ffSelected=n==days;refreshButton(b) end
+    self.profitHint:SetText("Recorded AH and vendor sales after purchase costs and lost fees. Hover over a point for details.")
+    local low,high=series.low,series.high
+    if low==high then low,high=-1,1 end
+    local function y(value) return -35-328*(high-value)/(high-low) end
+    plot.zero:ClearAllPoints(); plot.zero:SetPoint("TOPLEFT",plot,"TOPLEFT",155,y(0))
+    for i=0,4 do
+        local value=math.floor(high-(high-low)*i/4+.5)
+        plot.axis[i]:SetText((value<0 and "-" or "")..money(math.abs(value)))
+    end
+    for _,line in ipairs(plot.lines) do line:Hide() end
+    for _,dot in ipairs(plot.dots) do dot:Hide() end
+    for _,label in ipairs(plot.labels) do label:Hide() end
+    if series.count==0 then plot.empty:Show(); return end
+    plot.empty:Hide()
+    local n=#series-1
+    for i,point in ipairs(series) do
+        local x=155+1100*(i-1)/n
+        if i>1 then
+            local line=plot.lines[i-1] or plot:CreateLine(nil,"ARTWORK")
+            plot.lines[i-1]=line
+            line:SetThickness(3)
+            line:SetColorTexture(unpack(point.change<0 and C.risk or C.green))
+            line:SetStartPoint("TOPLEFT",plot,x-1100/n,y(series[i-1].value))
+            line:SetEndPoint("TOPLEFT",plot,x,y(point.value))
+            line:Show()
+        end
+        local dot=plot.dots[i]
+        if not dot then
+            dot=CreateFrame("Frame",nil,plot);dot:SetSize(16,16);dot:EnableMouse(true)
+            local mark=dot:CreateTexture(nil,"OVERLAY")
+            mark:SetSize(6,6);mark:SetPoint("CENTER");mark:SetColorTexture(unpack(C.goldBright))
+            dot:SetScript("OnEnter",function(self)
+                GameTooltip:SetOwner(self,"ANCHOR_TOP"); GameTooltip:SetText(self.stamp)
+                GameTooltip:AddLine("Profit so far   "..signedMoney(self.point.value))
+                GameTooltip:AddLine("Change   "..signedMoney(self.point.change))
+                GameTooltip:Show()
+            end)
+            dot:SetScript("OnLeave",function() GameTooltip:Hide() end)
+            plot.dots[i]=dot
+        end
+        dot.point=point
+        dot.stamp=date and date("%d %b %Y  %H:%M",point.at) or chartDate(point.at)
+        dot:ClearAllPoints();dot:SetPoint("CENTER",plot,"TOPLEFT",x,y(point.value));dot:Show()
+    end
+    local divisions=math.min(6,n)
+    for i=0,divisions do
+        local label=plot.labels[i+1]
+        local index=math.floor(n*i/divisions+.5)
+        label:ClearAllPoints();label:SetPoint("TOPLEFT",plot,"TOPLEFT",117+1100*index/n,-381)
+        label:SetText(chartDate(series[index+1].at));label:Show()
+    end
+end
+
 function UI:SwitchTab(tab)
     self.currentTab=tab
     self.discoverTab.ffSelected=tab=="discover"
     self.ledgerTab.ffSelected=tab=="ledger"
-    refreshButton(self.discoverTab); refreshButton(self.ledgerTab)
+    self.profitTab.ffSelected=tab=="profit"
+    refreshButton(self.discoverTab); refreshButton(self.ledgerTab); refreshButton(self.profitTab)
+    if self.profitPanel then self.profitPanel:Hide() end
     if self.recovery then self.recovery:Hide() end
     if tab=="ledger" then
         self:CloseReview()
@@ -1182,7 +1310,10 @@ function UI:SwitchTab(tab)
     else
         if self.ledgerPanel then self.ledgerPanel:Hide() end
         if self.ledgerDetail then self.ledgerDetail:Hide() end
-        self.discover:Show()
+        if tab=="profit" then
+            self:CloseReview(); self:HideTradeTooltip(); self.discover:Hide()
+            self.profitPanel:Show(); self:RefreshProfit()
+        else self.discover:Show() end
     end
 end
 
@@ -1353,6 +1484,7 @@ function UI:RefreshLedger()
     local l=FF.Ledger
     if not self.ledgerPanel or not l then return end
     local d=l:DB()
+    if self.currentTab=="profit" then self:RefreshProfit() end
     local stats=l:Stats()
     local groups=l:Groups()
     local remaining,sold,missing=0,0,0

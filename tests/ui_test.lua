@@ -54,6 +54,10 @@ function Frame:SetTexture(t) self.texture=t end
 function Frame:SetVertexColor(...) self.vertex={...} end
 function Frame:SetScale(s) self.scale=s end
 function Frame:CreateFontString() return new("FontString",nil,self) end
+function Frame:CreateLine() return new("Line",nil,self) end
+function Frame:SetThickness(n) self.thickness=n end
+function Frame:SetStartPoint(...) self.start={...} end
+function Frame:SetEndPoint(...) self.last={...} end
 function Frame:CreateTexture() return new("Texture",nil,self) end
 for _,method in ipairs({
     "SetBackdrop","SetBackdropColor","SetBackdropBorderColor","SetJustifyH","SetWordWrap","SetFont",
@@ -152,26 +156,22 @@ assert(U.tradeTooltip.cost:GetText()=="1s")
 assert(U.tradeTooltip.outlook:GetText()=="Likely steady")
 assert(U.tradeTooltip.activity:GetText()=="~1")
 assert(U.tradeTooltip.avg:GetText()=="1s 10c")
-assert(U.tradeTooltip.stockLimit:GetText()=="1 units")
+assert(not U.tradeTooltip.stockLimit and not U.tradeTooltip.source)
+assert(U.tradeTooltip.confirmed:GetText()=="-")
+assert(U.tradeTooltip.hour:GetText()=="~0.04" and U.tradeTooltip.minute:GetText()=="<0.01")
+assert(#U.tradeTooltip.summary:GetText()<80)
 assert(U.tradeTooltip.score:GetText():find(U.rows[1].scoreLabel:GetText()))
 local hovered=U.rows[1].result
 local t=hovered.scoreBreakdown
 shiftDown=true; U.frame:Run("OnUpdate",.01)
 assert(not U.tradeTooltip:IsShown() and U.scoreTooltip:IsShown())
 assert(U.scoreTooltip.total:GetText():find(hovered.flipScore.."/100",1,true))
-assert(U.scoreTooltip.calculation:GetText():find(tostring(t.base).." rounded",1,true))
-assert(#U.scoreTooltip.parts==4)
+assert(#U.scoreTooltip.parts==4 and not U.scoreTooltip.calculation)
 for i,part in ipairs(t.components) do
-    assert(U.scoreTooltip.parts[i].meaning:GetText()==part.meaning)
-    assert(U.scoreTooltip.parts[i].detail:GetText()==part.detail)
-    assert(U.scoreTooltip.parts[i].formula:GetText()==part.formula)
-    assert(U.scoreTooltip.parts[i].name:GetText()==part.label)
+    assert(not U.scoreTooltip.parts[i].formula and #U.scoreTooltip.parts[i].detail:GetText()<80)
     assert(U.scoreTooltip.parts[i].points:GetText()==string.format("%.2f / %g",part.points,part.max))
 end
-for i,cap in ipairs(t.caps) do
-    assert(U.scoreTooltip.caps[i].limit:GetText()==cap.max.."/100")
-    assert(U.scoreTooltip.caps[i].loss:GetText()==(cap.lost>0 and ("-"..cap.lost) or "0"))
-end
+if t.base>t.final then assert(U.scoreTooltip.limit:GetText():find("capped at "..t.final)) end
 shiftDown=false; U.frame:Run("OnUpdate",.01)
 assert(U.tradeTooltip:IsShown() and not U.scoreTooltip:IsShown())
 -- Holding Shift before entering also opens the detail tooltip; leaving
@@ -194,7 +194,7 @@ FF.DemandImport.items[2]={sold=0,hours=24,avg=110}
 FF.Demand:Enrich(mock,{levels={}},FF.marketKey,time())
 U:ShowTradeTooltip(U.rows[1])
 assert(U.scoreTooltip.total:GetText():find("0/100",1,true))
-assert(U.scoreTooltip.calculation:GetText():find("sets Score to 0",1,true))
+assert(U.scoreTooltip.notice:GetText():find("No recent sales"))
 FF.DemandImport.items[2]=savedDemand
 U.rows[1]:Run("OnLeave"); U.rows[1].result=hovered; shiftDown=false
 assert(not U.tradeTooltip:IsShown() and not U.scoreTooltip:IsShown())
@@ -632,3 +632,50 @@ FF.character={}
 U:RefreshLedger()
 assert(U.ledgerPageLabel:GetText()=="1 / 1" and not U.ledgerRows[1]:IsShown())
 print("Scrolling, page boundaries, hover, ledger selections and page clamping passed")
+
+-- Profit uses realized cost, including uneven lots, partial sales and fees.
+local lot=ledger:ConfirmedPurchase({id=890,name="Profit test"},3,101,"commodity")
+assert(ledger:RecordSale(lot,1,80,2))
+now=now+8*86400
+assert(ledger:RecordSale(lot,2,100,0))
+assert(ledger:RecordFee(lot,40))
+local period=ledger:ProfitSeries(now,7)
+assert(period.total==-8 and period.qty==2)
+local all=ledger:ProfitSeries(now)
+assert(all.total==37 and all.total==ledger:Stats().realized)
+U.profitTab:Run("OnClick")
+assert(U.profitPanel:IsShown() and not U.ledgerPanel:IsShown() and not U.discover:IsShown())
+assert(U.profitTotal:GetText()=="+37c" and U.plot.lines[30]:IsShown())
+U.periodButtons[7]:Run("OnClick")
+assert(U.profitTotal:GetText()=="-8c" and not U.plot.lines[8]:IsShown())
+U.periodButtons[0]:Run("OnClick")
+assert(U.profitTotal:GetText()==U.profitAll:GetText())
+U.minimize:Run("OnClick")
+assert(not U.frame:IsShown() and U.restore:IsShown())
+U.restore:Run("OnClick")
+assert(U.frame:IsShown() and U.currentTab=="profit" and not U.restore:IsShown())
+U:SwitchTab("discover")
+local reviewBook={}
+M.Add(reviewBook,1,"Copper",2,200,1,"Trade Goods")
+M.Add(reviewBook,1,"Copper",30,6000,1,"Trade Goods")
+now=now+1
+FF.DemandImport.at=now
+FF.DemandImport.items[1]={sold=240,hours=24,avg=200,sure=200}
+M.Record(FF.market,reviewBook,now,"all")
+U.budget:SetText("10g");U.profit:SetText("1c");U.maxQty:SetText("70")
+assert(U:Apply() and U.results[1].units==2)
+U.rows[1]:Run("OnEnter")
+assert(U.tradeTooltip.confirmed:GetText()=="200 in 24h" and U.tradeTooltip.hour:GetText()=="~10")
+U.rows[1]:Run("OnLeave")
+local op=U.results[1]
+local live={{qty=70,total=7000},{qty=30,total=6000}}
+local plan=assert(FF.Trading.Plan(op,live,FF.settings,GetMoney()))
+U:LiveReview(op,live,plan)
+assert(U.results[1].units==70 and U.results[1].net==plan.net and U.results[1].cost==7000)
+U.maxQty:SetText("69");assert(U:Apply() and #U.results==0)
+U.maxQty:SetText("0");assert(U:Apply() and U.results[1].units==70)
+U:LiveReview(op,{},nil);U:Refresh(false)
+assert(#U.results==0 and reviewBook[1].levels[100]==2)
+now=now+1;M.Record(FF.market,reviewBook,now,"all");U:Refresh(true)
+assert(U.results[1].units==2)
+print("Profit periods, fees, minimize, sales rates, live review and quantity filter passed")

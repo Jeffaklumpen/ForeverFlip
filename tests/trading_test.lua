@@ -470,3 +470,27 @@ start=#calls
 advance(13)
 assert(not B.active and #calls==start and protectedCalls==0)
 print("Item retry, mismatched key and native panel change passed")
+
+-- A completed review updates the table. Timeouts must not erase a row.
+local updates=0
+FF.UI.LiveReview=function(self,op,rows,plan)
+    updates=updates+1
+    self.lastPlan=plan
+end
+FF.market={latest={scope="all",book={[1]={levels={[100]=6,[200]=30},lowPrice=100,lowUntil=time()+3600}}}}
+mode="commodity";liveQty=8;dialogVisible=false
+assert(B:Start(vop))
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(updates==1 and FF.UI.lastPlan.qty==8)
+FF.settings.maxQuantity=7
+assert(B:Start(vop))
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(not B.active and updates==2 and not FF.UI.lastPlan)
+FF.settings.maxQuantity=0
+liveQty=0
+assert(B:Start(vop))
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(updates==3 and not FF.UI.lastPlan and B.observation.possibleSold==6)
+assert(B:Start(vop));advance(13);advance(13)
+assert(not B.active and updates==3)
+print("Live review notifications, quantity limit and early low-tier disappearance passed")

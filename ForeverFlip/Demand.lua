@@ -149,7 +149,7 @@ function D:SafetyScore(op,item,d,now)
     local raw=0
     for _,part in ipairs(components) do raw=raw+part.points end
     local score=math.floor(raw+.5)
-    local trace={kind="scored",raw=raw,base=score,final=score,caps={},components=components,days=days}
+    local trace={kind="scored",raw=raw,base=score,final=score,caps={},components=components,days=days,rivals=rivals,buffer=buffer,priceFit=priceFit,historical=historical}
     local cap,reason=100,nil
     local function limit(n,why)
         applyCap(trace,n,why)
@@ -214,6 +214,7 @@ function D:Enrich(op,item,key,now)
     op.flipScore,op.scoreReason,op.scoreBreakdown=self:SafetyScore(op,item,d,now)
     d.marketHours=op.scoreBreakdown.days*24
     d.priceRisk=d.avg and op.sell>d.avg*1.25 or false
+    d.uncertain=d.nc or not d.sure or d.sure<math.max(3,d.sold*.25) or d.age>43200 or (d.last and now-d.last>21600)
     d.label=d.priceRisk and "Price risk" or (d.marketHours<=6 and "Fast" or (d.marketHours<=24 and "Medium" or "Slow"))
     if op.overLimit then
         -- Never let an oversized speculative purchase rank with the
@@ -253,6 +254,7 @@ function D.Presentation(op)
     end
     if d.daily==0 then return "No sales seen","warning","No sales were detected in the recent market data."
     elseif d.priceRisk then return "High sell price","warning","Your suggested price is much higher than recent sales. It may be hard to sell."
+    elseif d.label=="Fast" and d.uncertain then return "Uncertain","warning","Limited recent evidence of frequent sales."
     elseif d.label=="Fast" then return "Likely fast","green","Market demand looks strong for the planned quantity."
     elseif d.label=="Medium" then return "Likely steady","gold","Market demand looks reasonable for the planned quantity."
     else return "Likely slow","warning","The planned quantity is large compared with recent market demand." end
