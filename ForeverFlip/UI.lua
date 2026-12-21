@@ -714,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.15-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.16-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -1164,6 +1164,10 @@ end
 
 -- Recovery is opt-in. Ordinary owned listings never become purchases
 -- merely because they appear in the auction house.
+local function listingText(id,qty,total)
+    local each=total and money(math.floor(total/qty)) or "?"
+    return "#"..id.."  |  "..qty.." x "..each.."  |  "..(total and money(total) or "?").." total"
+end
 function UI:BuildPurchaseRecovery(pane)
     local box=panel(pane,415,-115,500,370,C.root,C.gold,"Ornate")
     self.recovery=box
@@ -1185,13 +1189,16 @@ function UI:BuildPurchaseRecovery(pane)
         name:SetText(display)
         if ready then return op end
     end
+    local selected
     local function selectItem(id,n)
+        selected=nil
         item:SetText(id and tostring(id) or "")
         qty:SetText(tostring(n or 1)); paid:SetText("")
         name:SetText(""); resolve()
         info:SetText("Check My Flips first. Enter the original purchase cost for these units, excluding any already recorded.")
     end
     item:SetScript("OnTextChanged",function()
+        selected=nil; info:SetText("Enter the original total paid for the purchased units.")
         name:SetText(""); paid:SetText(""); qty:SetText("1"); resolve()
     end)
     item:SetScript("OnReceiveDrag",function()
@@ -1204,7 +1211,9 @@ function UI:BuildPurchaseRecovery(pane)
         if #choices==0 then return end
         index=index%#choices+1
         local choice=choices[index]
-        selectItem(choice.id,choice.qty)
+        selectItem(choice.itemID,choice.qty)
+        selected=choice
+        info:SetText("Link listing "..index.."/"..#choices.."  "..listingText(choice.id,choice.qty,choice.buyout).."\nEnter the original total paid above.")
     end
     self.recoveryNext=button(box,"Next listing",292,-80,183,38,nextListing)
     self.recoverySave=button(box,"Save purchase",18,-306,218,40,function()
@@ -1225,7 +1234,11 @@ function UI:BuildPurchaseRecovery(pane)
         if l:GroupByID(op.id) then
             info:SetText("Already in My Flips. Check Bought and use More options > Add purchase for extra units."); return
         end
-        local lot=l:AddManualPurchase(op,n,cost)
+        if selected and (op.id~=selected.itemID or n<selected.qty) then
+            info:SetText("The selected listing must fit this purchase. Check item and quantity."); return
+        end
+        local lot=l:AddManualPurchase(op,n,cost,selected)
+        if not lot then info:SetText("Listing changed. Refresh listings and select it again."); return end
         if lot then
             box:Hide(); UI.ledgerPage=1; UI:RefreshLedger(); UI:OpenLedgerDetail(lot,false)
         end
@@ -1237,16 +1250,15 @@ function UI:BuildPurchaseRecovery(pane)
         local l=FF.Ledger
         local d=l:DB()
         if not d then return end
-        local skip,totals={},{}
+        local skip={}
+        choices,index={},0
         for _,lot in ipairs(d.lots) do skip[lot.itemID]=true end
         for _,q in pairs(d.pending) do skip[q.itemID]=true end
         for _,row in ipairs(d.owned and d.owned.marketKey==FF.marketKey and d.owned.rows or {}) do
             if not skip[row.itemID] and not l:IsIgnoredAuction(row.id) then
-                totals[row.itemID]=(totals[row.itemID] or 0)+row.qty
+                choices[#choices+1]={id=row.id,itemID=row.itemID,qty=row.qty,buyout=row.buyout,marketKey=d.owned.marketKey}
             end
         end
-        choices,index={},0
-        for id,n in pairs(totals) do choices[#choices+1]={id=id,qty=n} end
         table.sort(choices,function(a,b) return a.id<b.id end)
         if #choices>1 then UI.recoveryNext:Enable() else UI.recoveryNext:Disable() end
         if #choices>0 then nextListing() else
@@ -1364,7 +1376,7 @@ function UI:RefreshLedger()
             row.values[7]:SetText(g and money(g.proceeds) or "-")
             row.values[8]:SetText(g and signedMoney(g.profit) or "-")
             local watch=g and g.watch
-            local watchStatus=g and g.status=="Listed" and watch and watch.fresh
+            local watchStatus=g and g.status=="Listed" and watch and (watch.fresh or watch.needsScan)
             row.values[9]:SetText(watchStatus and watch.label or (g and g.status or p.status))
             row.values[8]:SetTextColor(unpack(g and g.profit>=0 and C.green or C.text))
             row.values[9]:SetTextColor(unpack((g and g.missing>0 or watchStatus and watch.warning) and C.warning or (watchStatus and watch.label=="At market price" and C.green or C.text)))
@@ -1434,15 +1446,16 @@ function UI:BuildLedgerDetail(parent)
     end)
     self.ledgerLink=button(body,"Link listing",165,-176,135,31,function()
         local l=FF.Ledger; local lot=UI.ledgerSelected
-        local candidates=l:Candidates(lot)
-        local candidate=candidates[UI.ledgerCandidateIndex or 1]
-        if candidate and l:Link(lot,candidate) then
-            UI.ledgerDetailMessage:SetText("Listing linked. Its auction ID will be monitored.")
+        local candidate=UI.displayedListing
+        if not candidate or not lot then return end
+        local ok,index=l:ChooseListing(lot,candidate)
+        if ok then
+            UI.ledgerDetailMessage:SetText("Linked auction #"..candidate.id..".")
             UI:ResetSaleFields()
-            UI.ledgerAuctionIndex=#lot.auctions
+            UI.ledgerAuctionIndex=index
             UI.ledgerCandidateIndex=1
             UI:RefreshLedger()
-        else UI.ledgerDetailMessage:SetText("No eligible active listing. Open the Auctions tab to load your listings.") end
+        else UI.ledgerDetailMessage:SetText("Listing changed. Refresh owned listings and choose again.") end
     end)
     self.ledgerCandidate=button(body,"Next listing",310,-176,155,31,function()
         UI.ledgerCandidateIndex=(UI.ledgerCandidateIndex or 1)+1; UI:RefreshLedgerDetail()
@@ -1845,7 +1858,7 @@ function UI:RefreshLedgerDetail()
     local auctions=p.auctions or {}
     self.ledgerAuctionIndex=math.max(1,((self.ledgerAuctionIndex or 1)-1)%math.max(1,#auctions)+1)
     local a=auctions[self.ledgerAuctionIndex]
-    self.ledgerAuctionLabel:SetText(a and (a.status.."  |  "..a.qty.." units  |  "..(a.buyout and money(a.buyout).." buyout  |  " or "")..self.ledgerAuctionIndex.."/"..#auctions) or "No listing linked yet")
+    self.ledgerAuctionLabel:SetText(a and (a.status.."  "..listingText(a.id,a.originalQty or math.max(a.qty,1),a.buyout)) or "No listing linked yet")
     local depositText="Deposit: not known"
     if a and a.depositRecorded then depositText="Lost deposit recorded: "..money(a.lostDeposit or 0)
     elseif a and a.depositNeedsReview then depositText="Lost deposit unknown - enter actual fee"
@@ -1858,9 +1871,12 @@ function UI:RefreshLedgerDetail()
         self:ResetSaleFields()
         if a and a.status=="Sold - record proceeds" then self.ledgerQty:SetText(tostring(a.qty)) end
     end
-    local candidates=l:Candidates(p)
+    local candidates=l:Candidates(p,a)
     self.ledgerCandidateIndex=((self.ledgerCandidateIndex or 1)-1)%math.max(1,#candidates)+1
     local c=candidates[self.ledgerCandidateIndex]
-    self.ledgerCandidateLabel:SetText(c and ("Available to link: "..c.quantity.." units ("..self.ledgerCandidateIndex.."/"..#candidates.."), auction #"..c.auctionID) or "No matching unlinked active auction in the current owned list.")
+    self.displayedListing=c
+    self.ledgerLink:SetText(c and (c.same and "Use listing" or (c.replaceID and "Replace link" or "Link listing")) or "Link listing")
+    self.ledgerCandidateLabel:SetText(c and (self.ledgerCandidateIndex.."/"..#candidates.."  "..listingText(c.id,c.qty,c.buyout)) or "No matching listing. Refresh owned listings.")
+    if #candidates>1 then self.ledgerCandidate:Enable() else self.ledgerCandidate:Disable() end
     if c then self.ledgerLink:Enable() else self.ledgerLink:Disable() end
 end

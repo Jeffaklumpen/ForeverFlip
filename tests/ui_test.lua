@@ -369,7 +369,7 @@ print("Launcher mock tests passed")
 -- the new listing's buyout. Existing or pending purchases block a second save.
 local fish=123456
 C_Item={GetItemNameByID=function(id) if id==fish then return "Spinefin Halibut" end end}
-owned={{auctionID=450,itemKey={itemID=fish},quantity=6,status=0,buyoutAmount=4200}}
+owned={{auctionID=450,itemKey={itemID=fish},quantity=6,status=0,buyoutAmount=5626}}
 assert(FF.Ledger:SyncOwned(true))
 U:SwitchTab("ledger")
 U.recoverPurchase:Run("OnClick")
@@ -389,3 +389,70 @@ U.recoveryItem:SetText(tostring(fish)); U.recoveryQty:SetText("6"); U.recoveryCo
 U.recoverySave:Run("OnClick")
 assert(FF.Ledger:GroupByID(fish).qty==6 and U.recovery:IsShown())
 print("First purchase recovered from active listing, duplicate and pending guards passed")
+-- Forever reports 5626 copper per fish on a six-unit owned listing.
+local ledger=FF.Ledger
+local fishGroup=ledger:GroupByID(fish)
+assert(fishGroup.owned.min==5626 and fishGroup.owned.gross==33756)
+assert(fishGroup.lots[1].auctions[1].buyout==33756)
+assert(owned[1].buyoutAmount==5626)
+U.recovery:Hide()
+U:OpenLedgerGroup(fishGroup)
+assert(U.ledgerOverviewPrice:GetText()=="56s 26c")
+local function scanFish(low,showOwn)
+    local book={}
+    if low then M.Add(book,fish,"Fish",1,low,1,"Trade Goods") end
+    if showOwn then M.Add(book,fish,"Fish",6,33756,1,"Trade Goods") end
+    assert(M.Record(FF.market,book,now,"all"))
+    return ledger:GroupByID(fish).watch
+end
+now=now+1
+assert(scanFish(nil,true).label=="At market price")
+now=now+1
+assert(scanFish(333,false).label=="Rescan item")
+now=now+1
+assert(scanFish(5625,true).label=="Undercut")
+-- New listing at the same price invalidates the previously valid low.
+now=now+1
+owned[2]={auctionID=451,itemKey={itemID=fish},quantity=6,status=0,buyoutAmount=5800}
+ledger:SyncOwned(true); U:RefreshLedger()
+U.ledgerOverviewMore:Run("OnClick")
+U.ledgerCandidate:Run("OnClick")
+assert(U.displayedListing.id==451 and U.ledgerLink:GetText()=="Replace link")
+owned[2].buyoutAmount=5626
+U.ledgerLink:Run("OnClick")
+assert(ledger:FindAuction(450) and not ledger:FindAuction(451))
+U:RefreshLedger()
+owned[1],owned[2]=owned[2],owned[1]
+U.ledgerLink:Run("OnClick")
+assert(ledger:FindAuction(451) and not ledger:FindAuction(450))
+local switched=ledger:GroupByID(fish)
+assert(switched.owned.qty==6 and switched.cost==1998 and switched.watch.label=="Rescan item")
+assert(ledger:Exposure()[fish]==12)
+owned[2].buyoutAmount=4000
+ledger:SyncOwned(true)
+assert(ledger:GroupByID(fish).owned.min==5626)
+-- Select the second of two separate listings when recovering a new purchase.
+FF.character={}
+ledger:SyncOwned(true)
+U.recoverPurchase:Run("OnClick")
+assert(U.recoveryQty:GetText()=="6" and U.recoveryInfo:GetText():find("#450"))
+U.recoveryNext:Run("OnClick")
+assert(U.recoveryInfo:GetText():find("#451") and U.recoveryInfo:GetText():find("56s 26c"))
+U.recoveryCost:SetText("19s 98c")
+U.recoverySave:Run("OnClick")
+assert(ledger:FindAuction(451) and not ledger:FindAuction(450))
+assert(ledger:GroupByID(fish).owned.gross==33756)
+print("Six fish, exact unit price, stale and fresh undercuts, listing selection and replacement passed")
+
+now=now+1
+assert(scanFish(4000,true).label=="At market price")
+local before=ledger:GroupByID(fish)
+assert(before.owned.min==5626 and before.owned.max==5626)
+assert(before.expectedListedProfit== (5626-282)*6-1998)
+local _,linked=ledger:FindAuction(451)
+assert(not ledger:ChooseListing(before.lots[1],{id=450,itemID=fish,qty=6,buyout=24000,marketKey="wrong market",replaceID=451}))
+assert(ledger:ReconcileAuction(before.lots[1],451,5344,0,1))
+assert(#ledger:Candidates(before.lots[1],linked)==0)
+assert(not ledger:ChooseListing(before.lots[1],{id=450,itemID=fish,qty=6,buyout=24000,marketKey=FF.marketKey,replaceID=451}))
+assert(ledger:FindAuction(451))
+print("Own cheaper auction, fee calculation and partial-sale replacement guards passed")

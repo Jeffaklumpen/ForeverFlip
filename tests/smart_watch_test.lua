@@ -48,7 +48,7 @@ plan=T.Plan(op,{{qty=5,total=250},{qty=40,total=4000},{qty=50,total=10000}},sett
 assert(plan and plan.qty==5 and plan.sell==99)
 -- Already-owned stock and pending requests count once, not again when listed.
 local lot=L:ConfirmedPurchase(offers,15,1500,"commodity")
-local owned={{auctionID=11,quantity=15,itemKey={itemID=1},status=0,buyoutAmount=2700}}
+local owned={{auctionID=11,quantity=15,itemKey={itemID=1},status=0,buyoutAmount=180}}
 C_AuctionHouse={GetOwnedAuctions=function() return owned end,HasFullOwnedAuctionResults=function() return true end}
 assert(L:SyncOwned(true))
 assert(L:Exposure()[1]==15)

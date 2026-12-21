@@ -271,7 +271,7 @@ local function quote(item,at)
     if not item then return nil end
     local low=M.Prices(item)[1]
     if not low then return nil end
-    return {low=low,at=item.observedAt or at,category=M.Category(item)}
+    return {low=low,at=item.observedAt or at,category=M.Category(item),levels=item.levels}
 end
 function M.UpdateWatch(market,book,now,scope)
     if not FF.Ledger then return end
@@ -307,13 +307,27 @@ function M.Watch(market,g,now,key)
     local age=now-q.at
     local w={low=q.low,at=q.at,age=math.max(0,age),label="Scan out of date"}
     if age< -60 or age>1800 then return w end
+    -- A pre-purchase scan may still contain the bargain we bought. Require
+    -- an observation after this listing appeared, with our price visible.
+    if not own.changedAt or own.changedAt==0 or q.at<=own.changedAt or (q.low<own.min and
+        (not q.levels or (q.levels[own.min] or 0)<(own.minQty or 1))) then
+        return {label="Rescan item",needsScan=true}
+    end
+    if q.low<own.min and own.ownLevels then
+        -- A cheaper, untracked listing owned by this character alone
+        -- is not evidence that a competitor has undercut the selected one.
+        for _,price in ipairs(M.Prices(q)) do
+            w.low=price
+            if price>=own.min or q.levels[price]>(own.ownLevels[price] or 0) then break end
+        end
+    end
     w.fresh=true
-    if q.low<own.min then
+    if w.low<own.min then
         w.label="Undercut"; w.warning=true
         -- Only estimate a complete relist when all remaining stock and
         -- its purchase cost are recorded. No cancellation is performed.
-        if g.remaining>0 and own.qty==g.remaining and g.missing==0 and q.low>1 then
-            w.relist=math.floor(q.low)-1
+        if g.remaining>0 and own.qty==g.remaining and g.missing==0 and w.low>1 then
+            w.relist=math.floor(w.low)-1
             if FF.Demand and FF.Demand.PriceCeiling then
                 local ceiling=FF.Demand:PriceCeiling(g.itemID,q.category,key,now)
                 if ceiling then w.relist=math.min(w.relist,ceiling) end
@@ -324,8 +338,8 @@ function M.Watch(market,g,now,key)
                 if w.cancelDeposit then w.profit=w.beforeDeposit-w.cancelDeposit end
             end
         end
-    elseif q.low==own.min and own.max==own.min then w.label="At market price"
-    elseif q.low<=own.max and own.max>own.min then w.label="Mixed prices"
+    elseif w.low==own.min and own.max==own.min then w.label="At market price"
+    elseif w.low<=own.max and own.max>own.min then w.label="Mixed prices"
     else w.label="Below scan price" end
     return w
 end

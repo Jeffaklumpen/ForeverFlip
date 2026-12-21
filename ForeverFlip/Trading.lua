@@ -240,9 +240,35 @@ function L:ConfirmedPurchase(op,qty,cost,kind,auctionID)
     local id=self:Begin(op,qty,cost,kind,auctionID)
     return id and self:Confirm(id)
 end
-function L:AddManualPurchase(op,qty,cost)
+-- Recheck the exact row shown to the player. A resort or refresh must
+-- never silently change which auction an action selects.
+function L:LiveListing(choice)
+    if not choice or choice.marketKey~=FF.marketKey or self:IsIgnoredAuction(choice.id) then return end
+    local ah=C_AuctionHouse
+    if ah and ah.HasFullOwnedAuctionResults then
+        local ok,full=pcall(ah.HasFullOwnedAuctionResults)
+        if not ok or not full then return end
+    end
+    for _,r in ipairs(self:OwnedRows()) do
+        local k=r.itemKey
+        if r.auctionID==choice.id and r.status==0 and k and k.itemID==choice.itemID
+            and (k.itemSuffix or 0)==0 and (k.battlePetSpeciesID or 0)==0
+            and r.quantity==choice.qty and r.buyoutAmount==choice.buyout then return r end
+    end
+end
+function L:AddManualPurchase(op,qty,cost,choice)
+    local row
+    if choice then
+        row=self:LiveListing(choice)
+        if not row or choice.itemID~=op.id or choice.qty>qty or self:FindAuction(choice.id) then return end
+    end
     local p=self:ConfirmedPurchase(op,qty,cost,"manual")
-    if p then p.manualConfirmation=true; self:SyncOwned(false) end
+    if p then
+        if row and not self:Link(p,row) then table.remove(self:DB().lots,1); return end
+        p.manualConfirmation=true
+        if row then p.explicitListing=true end
+        self:SyncOwned(false)
+    end
     return p
 end
 function L:Fail(id,uncertain)
@@ -399,7 +425,32 @@ function L:OwnedRows()
     if not C_AuctionHouse or type(C_AuctionHouse.GetOwnedAuctions)~="function" then return {},false end
     local ok,rows=pcall(C_AuctionHouse.GetOwnedAuctions)
     if not ok or type(rows)~="table" then return {},false end
-    return rows,true
+    -- Forever reports the unit ask on owned commodity rows. Other ledger
+    -- code (including paid invoices) uses stack totals. Normalize once at
+    -- this boundary, without mutating Blizzard's cached tables.
+    local normalized={}
+    for i,r in ipairs(rows) do
+        local n=r.quantity
+        local unit=r.unitPrice
+        if positive(n) and n>1 and not positive(unit) and r.isCommodity~=false then
+            local commodity=r.isCommodity
+            local ah=C_AuctionHouse
+            local values=Enum and Enum.ItemCommodityStatus
+            if commodity==nil and values and ah.GetItemCommodityStatus and r.itemKey then
+                local valid,status=pcall(ah.GetItemCommodityStatus,r.itemKey.itemID)
+                if valid and status~=nil and status==values.Item then commodity=false end
+            end
+            if commodity~=false then unit=r.buyoutAmount end
+        end
+        if positive(unit) and positive(n) then
+            local row={}
+            for k,v in pairs(r) do row[k]=v end
+            row.buyoutAmount=unit*n
+            row.unitPrice=unit
+            normalized[i]=row
+        else normalized[i]=r end
+    end
+    return normalized,true
 end
 -- Snapshot owned rows independently from the purchase guard. Old snapshots
 -- are kept when the AH is closed; absence is not proof of a sale.
@@ -414,6 +465,10 @@ function L:SyncOwned(authoritative)
     end
     if not authoritative and #rows==0 then return false end
     local byItem,owned={},{}
+    local previous={}
+    if d.owned and d.owned.marketKey==FF.marketKey then
+        for _,r in ipairs(d.owned.rows or {}) do previous[r.id]=r end
+    end
     for _,r in ipairs(rows) do
         if positive(r.auctionID) and positive(r.quantity) and r.itemKey and positive(r.itemKey.itemID)
             and (r.itemKey.itemSuffix or 0)==0 and (r.itemKey.battlePetSpeciesID or 0)==0 then
@@ -421,13 +476,18 @@ function L:SyncOwned(authoritative)
             local p,a=self:FindAuction(r.auctionID)
             if a then
                 if r.status==0 then a.lastOwnedQty=math.min(a.lastOwnedQty or r.quantity,r.quantity) end
-                if positive(r.buyoutAmount) then a.buyout=r.buyoutAmount end
+                if positive(r.buyoutAmount) and a.status=="Listed" then
+                    a.buyout=r.unitPrice and r.unitPrice*(a.originalQty or a.qty) or r.buyoutAmount
+                end
                 if r.status==1 then self:AuctionStatus(r.auctionID,"Sold - record proceeds") end
             elseif self:IsIgnoredAuction(r.auctionID) and r.status==1 then
                 self:AuctionStatus(r.auctionID,"Sold - record proceeds")
             end
             if r.status==0 then
-                owned[#owned+1]={id=r.auctionID,itemID=id,qty=r.quantity,buyout=r.buyoutAmount}
+                local old=previous[r.auctionID]
+                local unchanged=old and old.itemID==id and old.qty==r.quantity and old.buyout==r.buyoutAmount
+                owned[#owned+1]={id=r.auctionID,itemID=id,qty=r.quantity,buyout=r.buyoutAmount,
+                    seenAt=unchanged and old.seenAt or time()}
                 if not self:IsIgnoredAuction(r.auctionID) then
                     byItem[id]=byItem[id] or {}; byItem[id][#byItem[id]+1]=r
                 end
@@ -461,20 +521,33 @@ function L:SyncOwned(authoritative)
     if FF.Deposits then FF.Deposits:Resolve(rows) end
     return true
 end
-function L:OwnedSummary(itemID,byAuction)
+function L:OwnedSummary(itemID,byAuction,linkedOnly)
     local d=self:DB(); local snap=d and d.owned
-    local s={qty=0,count=0,cancelDeposit=0,known=snap~=nil,at=snap and snap.at,marketKey=snap and snap.marketKey,gross=0,netEstimate=0}
+    if linkedOnly==nil then
+        for _,p in ipairs(d and d.lots or {}) do
+            if p.itemID==itemID and p.explicitListing then linkedOnly=true; break end
+        end
+    end
+    local s={qty=0,count=0,ownLevels={},cancelDeposit=0,known=snap~=nil,at=snap and snap.at,marketKey=snap and snap.marketKey,gross=0,netEstimate=0}
     for _,r in ipairs(snap and snap.rows or {}) do
-        if r.itemID==itemID and not self:IsIgnoredAuction(r.id) then
+        if r.itemID==itemID and positive(r.buyout) then
+            local unit=r.buyout/r.qty
+            s.ownLevels[unit]=(s.ownLevels[unit] or 0)+r.qty
+        end
+        if r.itemID==itemID and not self:IsIgnoredAuction(r.id)
+            and (not linkedOnly or (byAuction and byAuction[r.id]) or (not byAuction and self:FindAuction(r.id))) then
             local a=byAuction and byAuction[r.id]
             if not byAuction then a=select(2,self:FindAuction(r.id)) end
+            s.changedAt=math.max(s.changedAt or 0,r.seenAt or 0)
             local fee=a and a.status=="Listed" and depositFor(a,r.qty)
             if fee and s.cancelDeposit then s.cancelDeposit=s.cancelDeposit+fee
             else s.cancelDeposit=nil end
             s.qty=s.qty+r.qty; s.count=s.count+1
             if positive(r.buyout) then
-                -- OwnedAuctionInfo buyout is the buyout for the actual auction.
+                -- Snapshot amounts are normalized stack totals.
                 local unit=r.buyout/r.qty
+                if not s.min or unit<s.min then s.minQty=r.qty
+                elseif unit==s.min then s.minQty=s.minQty+r.qty end
                 s.min=math.min(s.min or unit,unit); s.max=math.max(s.max or unit,unit)
                 s.gross=s.gross+r.buyout
                 s.netEstimate=s.netEstimate+math.max(0,r.buyout-math.ceil(unit*M.AH_FEE_PCT/100)*r.qty)
@@ -511,6 +584,7 @@ function L:Groups()
             g={itemID=p.itemID,name=p.name,icon=p.icon,at=p.at,lots={},qty=0,cost=0,sold=0,proceeds=0,profit=0,remaining=0,remainingCost=0,lostFees=0,depositReview=0}
             byID[p.itemID]=g; list[#list+1]=g
         end
+        g.explicitListing=g.explicitListing or p.explicitListing or false
         g.lots[#g.lots+1]=p
         g.qty=g.qty+p.qty; g.cost=g.cost+p.cost; g.sold=g.sold+(p.soldQty or 0)
         g.proceeds=g.proceeds+(p.proceeds or 0); g.profit=g.profit+self:Realized(p)
@@ -523,7 +597,7 @@ function L:Groups()
         g.remainingCost=g.remainingCost+p.cost-math.floor(p.cost*(p.soldQty or 0)/p.qty)
     end
     for _,g in ipairs(list) do
-        g.owned=self:OwnedSummary(g.itemID,byAuction)
+        g.owned=self:OwnedSummary(g.itemID,byAuction,g.explicitListing)
         g.missing=math.max(0,g.owned.qty-g.remaining)
         g.notListed=g.owned.known and math.max(0,g.remaining-g.owned.qty) or nil
         -- Only estimate all outstanding stock when every tracked remaining
@@ -711,14 +785,53 @@ function L:UndoManual(id)
     self.undo[id]=nil
     return true
 end
-function L:Candidates(p)
+-- Replacing a link is safe only while its full unsold quantity remains.
+local function replaceable(a)
+    return a and a.status=="Listed" and not a.depositRecorded and not a.soldSeenAt
+        and a.qty==(a.originalQty or a.qty) and a.qty==(a.lastOwnedQty or a.qty)
+end
+function L:Candidates(p,current)
     local result={}
+    local free=self:AvailableToLink(p)
     for _,r in ipairs(self:OwnedRows()) do
-        if r.itemKey and r.itemKey.itemID==p.itemID and (r.itemKey.itemSuffix or 0)==0
-            and r.status==0 and positive(r.quantity) and r.quantity<=self:AvailableToLink(p)
-            and not self:IsIgnoredAuction(r.auctionID) and not self:FindAuction(r.auctionID) then result[#result+1]=r end
+        local k=r.itemKey
+        if k and k.itemID==p.itemID and (k.itemSuffix or 0)==0 and (k.battlePetSpeciesID or 0)==0
+            and r.status==0 and positive(r.auctionID) and positive(r.quantity)
+            and not self:IsIgnoredAuction(r.auctionID) then
+            local _,linked=self:FindAuction(r.auctionID)
+            local same=current and linked==current
+            local replace=r.quantity>free or same
+            if (not linked or same) and (not replace or (replaceable(current) and r.quantity<=free+current.qty)) then
+                result[#result+1]={id=r.auctionID,itemID=p.itemID,qty=r.quantity,buyout=r.buyoutAmount,
+                    marketKey=FF.marketKey,replaceID=replace and current.id or nil,same=same}
+            end
+        end
     end
+    table.sort(result,function(a,b) return a.id<b.id end)
     return result
+end
+function L:ChooseListing(p,choice)
+    local row=self:LiveListing(choice)
+    if not row or not p or choice.itemID~=p.itemID then return false end
+    local old,index
+    if choice.replaceID then
+        for i,a in ipairs(p.auctions) do if a.id==choice.replaceID then old,index=a,i end end
+        if not replaceable(old) then return false end
+    end
+    if old and old.id==choice.id then
+        if old.qty~=choice.qty then return false end
+    else
+        if self:FindAuction(choice.id) then return false end
+        if old then table.remove(p.auctions,index) end
+        if not self:Link(p,row) then
+            if old then table.insert(p.auctions,index,old) end
+            return false
+        end
+        index=#p.auctions
+    end
+    p.explicitListing=true
+    self:SyncOwned(false)
+    return true,index
 end
 -- Read-only mailbox assistance. Never take attachments or assume that a
 -- matching item name belongs to a specific flip; the player confirms.

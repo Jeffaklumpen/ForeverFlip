@@ -140,6 +140,7 @@ local function finish()
         stop("No supported listings were readable. Existing history was preserved.")
         return
     end
+    for _,item in pairs(s.book) do item.observedAt=s.requestTime end
     if not M.Record(FF.market, s.book, time(), "all") then
         stop("Duplicate or older snapshot ignored.")
         return
@@ -283,7 +284,7 @@ function FF:StartScan(mode)
         return
     end
     lastAttempt = now
-    scan = { phase = "waiting", started = GetTime(), book = {}, retry = {},
+    scan = { phase = "waiting", started = GetTime(), requestTime = now, book = {}, retry = {},
         includedRows = 0, skippedGear = 0, unknownGear = {}, gearRows = {} }
     self:SetStatus("Requesting auction data (full scan)...")
     local ok, err = pcall(C_AuctionHouse.ReplicateItems)
