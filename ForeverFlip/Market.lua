@@ -319,7 +319,9 @@ function M.Watch(market,g,now,key)
                 if ceiling then w.relist=math.min(w.relist,ceiling) end
             end
             if w.relist>0 then
-                w.profit=(w.relist-math.ceil(w.relist*M.AH_FEE_PCT/100))*g.remaining-g.remainingCost
+                w.cancelDeposit=own.cancelDeposit
+                w.beforeDeposit=(w.relist-math.ceil(w.relist*M.AH_FEE_PCT/100))*g.remaining-g.remainingCost
+                if w.cancelDeposit then w.profit=w.beforeDeposit-w.cancelDeposit end
             end
         end
     elseif q.low==own.min and own.max==own.min then w.label="At market price"

@@ -191,6 +191,7 @@ function L:DeleteLots(ids,groupItemID)
     for i=#d.lots,1,-1 do
         if wanted[d.lots[i].id] then table.remove(d.lots,i) end
     end
+    if self.undo then for _,p in pairs(found) do self.undo[p.itemID]=nil end end
     return true,#ids
 end
 function L:RecoverPending()
@@ -256,7 +257,7 @@ function L:Realized(p)
     return (p.proceeds or 0)-math.floor(p.cost*sold/p.qty)-(p.lostFees or 0)
 end
 function L:RecordSale(p,qty,net,fee)
-    if not p or not positive(qty) or qty>self:Remaining(p) or type(net)~="number" or net<0 or net%1~=0
+    if not p or not positive(qty) or qty>self:Remaining(p) or type(net)~="number" or net<=0 or net%1~=0
         or type(fee)~="number" or fee<0 or fee%1~=0 then return false end
     p.soldQty=(p.soldQty or 0)+qty
     p.proceeds=(p.proceeds or 0)+net
@@ -279,6 +280,7 @@ function L:RecordAuctionFee(p,id,amount,source)
     local lot,a=self:FindAuction(id)
     if lot~=p or not a or not returned(a) or a.depositRecorded
         or type(amount)~="number" or amount<0 or amount%1~=0 then return false end
+    if amount==0 and source~="auto" then return false end
     a.depositRecorded=true; a.lostDeposit=amount
     a.depositNeedsReview=nil
     if amount>0 then
@@ -288,15 +290,14 @@ function L:RecordAuctionFee(p,id,amount,source)
     end
     return true
 end
+local function depositFor(a,remaining)
+    if not a or a.deposit==nil then return nil end
+    if remaining==(a.originalQty or a.qty) then return a.deposit end
+    if a.depositUnit then return a.depositUnit*remaining end
+end
 function L:RecordLostDeposit(p,a)
     if not p or not a or not returned(a) or a.depositRecorded then return false end
-    local original=a.originalQty or a.qty
-    local remaining=math.min(a.qty,a.lastOwnedQty or a.qty)
-    local amount
-    if a.deposit~=nil then
-        if remaining==original then amount=a.deposit
-        elseif a.depositUnit~=nil then amount=a.depositUnit*remaining end
-    end
+    local amount=depositFor(a,math.min(a.qty,a.lastOwnedQty or a.qty))
     if amount==nil then a.depositNeedsReview=true; return false end
     return self:RecordAuctionFee(p,a.id,amount,"auto")
 end
@@ -460,11 +461,16 @@ function L:SyncOwned(authoritative)
     if FF.Deposits then FF.Deposits:Resolve(rows) end
     return true
 end
-function L:OwnedSummary(itemID)
+function L:OwnedSummary(itemID,byAuction)
     local d=self:DB(); local snap=d and d.owned
-    local s={qty=0,count=0,known=snap~=nil,at=snap and snap.at,marketKey=snap and snap.marketKey,gross=0,netEstimate=0}
+    local s={qty=0,count=0,cancelDeposit=0,known=snap~=nil,at=snap and snap.at,marketKey=snap and snap.marketKey,gross=0,netEstimate=0}
     for _,r in ipairs(snap and snap.rows or {}) do
         if r.itemID==itemID and not self:IsIgnoredAuction(r.id) then
+            local a=byAuction and byAuction[r.id]
+            if not byAuction then a=select(2,self:FindAuction(r.id)) end
+            local fee=a and a.status=="Listed" and depositFor(a,r.qty)
+            if fee and s.cancelDeposit then s.cancelDeposit=s.cancelDeposit+fee
+            else s.cancelDeposit=nil end
             s.qty=s.qty+r.qty; s.count=s.count+1
             if positive(r.buyout) then
                 -- OwnedAuctionInfo buyout is the buyout for the actual auction.
@@ -498,7 +504,7 @@ function L:Exposure()
     return remaining
 end
 function L:Groups()
-    local d=self:DB(); local list,byID={},{}
+    local d=self:DB(); local list,byID,byAuction={},{},{}
     for _,p in ipairs(d and d.lots or {}) do
         local g=byID[p.itemID]
         if not g then
@@ -510,13 +516,14 @@ function L:Groups()
         g.proceeds=g.proceeds+(p.proceeds or 0); g.profit=g.profit+self:Realized(p)
         g.lostFees=g.lostFees+(p.lostFees or 0)
         for _,a in ipairs(p.auctions or {}) do
+            byAuction[a.id]=a
             if a.depositNeedsReview and not a.depositRecorded then g.depositReview=g.depositReview+1 end
         end
         g.remaining=g.remaining+self:Remaining(p)
         g.remainingCost=g.remainingCost+p.cost-math.floor(p.cost*(p.soldQty or 0)/p.qty)
     end
     for _,g in ipairs(list) do
-        g.owned=self:OwnedSummary(g.itemID)
+        g.owned=self:OwnedSummary(g.itemID,byAuction)
         g.missing=math.max(0,g.owned.qty-g.remaining)
         g.notListed=g.owned.known and math.max(0,g.remaining-g.owned.qty) or nil
         -- Only estimate all outstanding stock when every tracked remaining
@@ -601,8 +608,17 @@ function L:GroupSalePlan(itemID,qty)
     if remaining>0 then return nil,"Could not match these units. Check the listing details in More options." end
     return plan
 end
+-- A group receipt must match the purchase and auction that the sale
+-- planner will actually debit. Ambiguous split receipts require review.
+function L:GroupInvoiceMatches(itemID,r)
+    local plan=self:GroupSalePlan(itemID,r.qty)
+    if not plan or #plan~=1 then return false end
+    local part=plan[1]
+    if part.auction then return FF.MailTracker:MatchesSelected(part.auction,r) end
+    return not part.p.at or (r.arrived and r.arrived>=part.p.at-5)
+end
 function L:RecordGroupSale(itemID,qty,net)
-    if not positive(qty) or not positive(net) then return false,"Enter the actual number sold and sale income." end
+    if not positive(qty) or not positive(net) or net<qty then return false,"Enter the actual number sold and sale income." end
     local plan,message=self:GroupSalePlan(itemID,qty)
     if not plan then return false,message end
     local recorded,paid=0,0
@@ -620,6 +636,81 @@ function L:RecordGroupSale(itemID,qty,net)
     end
     return true
 end
+-- One session-local undo per item. Snapshot only this item's ledger and
+-- refuse stale restores after any other change to its purchases or listings.
+local function copy(t)
+    if type(t)~="table" then return t end
+    local out={}
+    for k,v in pairs(t) do out[k]=copy(v) end
+    return out
+end
+local function equal(a,b)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+local function itemState(d,id)
+    local lots,rows={},{}
+    for _,p in ipairs(d.lots) do if p.itemID==id then lots[p.id]=p end end
+    for _,r in ipairs(d.owned and d.owned.rows or {}) do
+        if r.itemID==id then rows[r.id]=r end
+    end
+    return {lots=lots,rows=rows}
+end
+function L:SaveManual(id,invoice,write)
+    local d=self:DB()
+    local pending=false
+    if invoice then
+        for _,r in ipairs(d.mailJournal and d.mailJournal.rows or {}) do
+            if r==invoice and not r.used then pending=true end
+        end
+    end
+    if invoice and (not pending or not FF.MailTracker or not invoice.id) then
+        return false,"Check the sale mail again."
+    end
+    local before=copy(itemState(d,id))
+    local ok,why=write()
+    if not ok then return false,why end
+    if invoice then FF.MailTracker:MarkUsed(invoice) end
+    self.undo=self.undo or {}
+    self.undo[id]={db=d,before=before,after=copy(itemState(d,id)),owned=d.owned,mailID=invoice and invoice.id}
+    return true
+end
+function L:UndoManual(id)
+    local u=self.undo and self.undo[id]
+    local d=self:DB()
+    if not u or u.db~=d or not equal(itemState(d,id),u.after) then return false end
+    local mail
+    if u.mailID then
+        for _,r in ipairs(d.mailJournal.rows) do if r.id==u.mailID then mail=r end end
+        if not mail or not mail.used then return false end
+    end
+    for _,p in ipairs(d.lots) do
+        local old=u.before.lots[p.id]
+        if old and not equal(old,u.after.lots[p.id]) then
+            p.soldQty,p.proceeds,p.lostFees=old.soldQty,old.proceeds,old.lostFees
+            p.sales,p.auctions=old.sales,old.auctions
+        end
+    end
+    -- Never resurrect a removed row over a newer server snapshot.
+    if d.owned and d.owned==u.owned then
+        for key,row in pairs(u.before.rows) do
+            if not u.after.rows[key] then table.insert(d.owned.rows,row) end
+        end
+    end
+    if mail then
+        mail.used=nil
+        mail.manualOnly=true
+        mail.reason="Undone sale. Check manually."
+        for i=#d.mailUsed,1,-1 do
+            if d.mailUsed[i].journalID==mail.id then table.remove(d.mailUsed,i) end
+        end
+    end
+    self.undo[id]=nil
+    return true
+end
 function L:Candidates(p)
     local result={}
     for _,r in ipairs(self:OwnedRows()) do
@@ -631,9 +722,10 @@ function L:Candidates(p)
 end
 -- Read-only mailbox assistance. Never take attachments or assume that a
 -- matching item name belongs to a specific flip; the player confirms.
-function L:SaleInvoices(p,expectedQty)
-    if FF.MailTracker then return FF.MailTracker:AvailableInvoices(p,expectedQty) end
+function L:SaleInvoices(p,expectedQty,selected)
+    if FF.MailTracker then return FF.MailTracker:AvailableInvoices(p,expectedQty,selected) end
     local matches={}
+    if selected then return matches end
     if not p or not MailFrame or not MailFrame:IsShown() or not GetInboxNumItems
         or not GetInboxInvoiceInfo or not GetInboxHeaderInfo then return matches end
     local n=GetInboxNumItems()

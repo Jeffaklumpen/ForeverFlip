@@ -292,3 +292,41 @@ inbox={}
 f.event(nil,"MAIL_INBOX_UPDATE")
 assert(hooked.soldQty==1 and Mail:AutoRecordSales()==0)
 print("Identical Open All receipts, cash-already-taken, sequential duplicate fingerprints, asymmetric matching, delayed sales and diagnostic cache passed")
+
+-- Two auctions on a single purchase, only the second receipt arrived.
+FF.character={}; visible=true; now=now+1000
+local purchase=L:ConfirmedPurchase(op,2,20000,"item",300)
+for id,gross in ipairs({40000,22000}) do
+    assert(L:Link(purchase,{auctionID=id,quantity=1,buyoutAmount=gross,itemKey={itemID=123},status=0}))
+    assert(L:AuctionStatus(id,"Sold - record proceeds"))
+end
+now=now+600
+inbox={{gross=22000,arrived=now,cut=1100}}
+assert(#L:SaleInvoices(purchase,1,purchase.auctions[1])==0)
+local receipt=L:SaleInvoices(purchase,1,purchase.auctions[2])[1]
+assert(receipt and receipt.net==20900 and not L:GroupInvoiceMatches(123,receipt))
+assert(not L:ReconcileAuction(purchase,2,0,0,1))
+assert(L:SaveManual(123,receipt,function() return L:ReconcileAuction(purchase,2,receipt.net,0,1) end))
+assert(Mail:IsUsed(receipt) and purchase.soldQty==1)
+assert(L:UndoManual(123) and not L:UndoManual(123))
+assert(purchase.soldQty==0 and purchase.auctions[2].status=="Sold - record proceeds")
+assert(not Mail:IsUsed(receipt) and Mail:AutoRecordSales()==0)
+assert(L:SaleInvoices(purchase,1,purchase.auctions[2])[1]==receipt)
+-- Two identical receipts remain distinct on undo.
+inbox[2]={gross=22000,arrived=now,cut=1100}
+local both=L:SaleInvoices(purchase,1,purchase.auctions[2])
+assert(#both==2)
+Mail:MarkUsed(both[1])
+assert(L:SaveManual(123,both[2],function() return L:ReconcileAuction(purchase,2,20900,0,1) end))
+assert(L:UndoManual(123) and Mail:IsUsed(both[1]) and not Mail:IsUsed(both[2]))
+assert(#L:DB().mailUsed==1 and L:DB().mailUsed[1].journalID==both[1].id)
+-- Undo a split sale together, but never overwrite later automatic changes.
+local extra,third=list(1,18000)
+assert(L:AuctionStatus(third,"Sold - record proceeds"))
+assert(L:SaveManual(123,nil,function() return L:RecordGroupSale(123,3,75000) end))
+assert(extra.soldQty==1 and purchase.soldQty==2)
+assert(L:UndoManual(123) and extra.soldQty==0 and purchase.soldQty==0)
+assert(L:SaveManual(123,nil,function() return L:RecordFee(extra,500) end))
+assert(L:ReconcileAuction(extra,third,17100,0,1))
+assert(not L:UndoManual(123) and extra.soldQty==1 and extra.lostFees==500)
+print("Selected receipt, manual undo, identical mail IDs, split sales and stale undo guards passed")

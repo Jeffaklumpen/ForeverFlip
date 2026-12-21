@@ -189,7 +189,7 @@ function Mail:MarkUsed(r)
                 local d=L:DB()
                 d.mailUsed=d.mailUsed or {}
                 -- Retain the old format as a downgrade guard.
-                d.mailUsed[#d.mailUsed+1]={key=m.key,expires=m.expires}
+                d.mailUsed[#d.mailUsed+1]={key=m.key,expires=m.expires,journalID=m.id}
             end
             return
         end
@@ -243,7 +243,11 @@ local function matches(a,r)
     if seen and r.arrived>seen+2*DAY then return false end
     return true
 end
-function Mail:AvailableInvoices(p,expectedQty)
+function Mail:MatchesSelected(a,r)
+    return a.qty==r.qty and (a.status=="Listed" or a.status=="Unknown - verify"
+        or a.status=="Sold - record proceeds") and matches(a,r)
+end
+function Mail:AvailableInvoices(p,expectedQty,selected)
     local out={}
     if not p then return out end
     for _,r in ipairs(self:Available()) do
@@ -252,7 +256,9 @@ function Mail:AvailableInvoices(p,expectedQty)
             local eligible=true
             -- When filling a particular linked auction, don't suggest
             -- another captured sale at a different price or time.
-            if expectedQty and r.key and p.auctions and #p.auctions>0 then
+            if selected then
+                eligible=self:MatchesSelected(selected,r)
+            elseif expectedQty and r.key and p.auctions and #p.auctions>0 then
                 eligible=false
                 for _,a in ipairs(p.auctions) do
                     if a.status~="Reconciled" and a.status~="Cancelled" and a.status~="Expired"
@@ -293,7 +299,7 @@ function Mail:AutoRecordSales()
     local d=L:DB()
     local edges={}
     for _,r in ipairs(rows) do
-        if r.key and r.auto~=false and positive(r.qty) and positive(r.net) and r.gross and r.arrived then
+        if r.key and not r.manualOnly and r.auto~=false and positive(r.qty) and positive(r.net) and r.gross and r.arrived then
             local choices,blocked={},deletedMatch(d,r)
             local named,exact,active=false,false,false
             for _,g in ipairs(groups) do

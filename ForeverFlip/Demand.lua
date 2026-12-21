@@ -155,26 +155,43 @@ function D:SafetyScore(op,item,d,now)
         applyCap(trace,n,why)
         if n<cap then cap,reason=n,why end
     end
-    -- Only one ceiling per type of critical risk; ordinary volatility,
-    -- slow demand and thin margins already reduce their factor points.
     if average and buffer<=0 then limit(15,"Recent sale price would not cover purchase cost and AH fee.")
     elseif average and op.sell>average*1.25 then limit(25,"Suggested price is over 25% above recent sales.")
     elseif not average then limit(49,"Missing recent average sale price.") end
     if d.age>12*3600 then limit(49,"Sales data is over 12 hours old.")
     elseif d.sold<3 then limit(59,"Fewer than 3 recent sales detected.")
-    elseif d.nc or not d.sure or d.sure<=0 then limit(79,"No confirmed sales (inferred or unknown).") end
+    elseif confirmed==0 then limit(69,"No confirmed sales.")
+    elseif confirmed<.10 then limit(74,"Under 10% of sales confirmed.")
+    elseif confirmed<.25 then limit(79,"Under 25% of sales confirmed.")
+    elseif confirmed<.50 then limit(89,"Under 50% of sales confirmed.") end
+    -- Apply spread ceilings only once the history factor has full confidence.
+    -- Allow for subtraction noise in highest / lowest - 1.
+    if localEvidence==1 then
+        local spread=e.spread+1e-10
+        if spread>=.50 then limit(69,"Price spread at least 50%.")
+        elseif spread>=.35 then limit(79,"Price spread at least 35%.")
+        elseif spread>=.20 then limit(89,"Price spread at least 20%.") end
+    end
+    if buffer<.03 then limit(59,"Under 3% ROI after AH fee.")
+    elseif buffer<.05 then limit(69,"Under 5% ROI after AH fee.")
+    elseif buffer<.10 then limit(79,"Under 10% ROI after AH fee.") end
     if op.observedAt then
         local age=math.max(0,now-op.observedAt)
         if age>8*3600 then limit(39,"Auction scan is over 8 hours old.")
         elseif age>2*3600 then limit(59,"Auction scan is over 2 hours old.") end
     end
     score=trace.final
-    if score>=80 then reason="Strong demand, realistic price and good sales evidence."
-    elseif not reason then
-        if score>=65 then reason="Useful sales evidence and a reasonable price buffer."
-        elseif days>1 then reason="Demand is limited compared with planned stock."
-        elseif cushion<.5 then reason="A smaller price drop could erase the estimated profit."
-        else reason="Market evidence is useful but not conclusive." end
+    if not reason or score<cap then
+        local largest=0
+        local priceHint=localEvidence<1 and "Limited price history." or string.format("Price spread: %.1f%%.",100*(e.spread or 0))
+        if priceFit<historical then priceHint=average and "Above the recent average sale price." or "Missing average sale price." end
+        local hints={string.format("Stock and competition: %.2f days of sales.",days),
+            string.format("ROI after AH fee: %.1f%%.",buffer*100),priceHint,"Limited sales evidence."}
+        for i,part in ipairs(components) do
+            local loss=part.max-part.points
+            if loss>largest then largest=loss; reason=hints[i] end
+        end
+        if largest<1 then reason="Strong demand, stable price and good sales evidence." end
     end
     return score,reason,trace
 end

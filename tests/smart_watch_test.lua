@@ -67,7 +67,10 @@ now=now+1
 M.Record(FF.market,marketBook,now,"all")
 local g=L:GroupByID(1)
 assert(g.watch.label=="Undercut" and g.watch.low==150 and g.watch.relist==149)
-assert(g.watch.profit==615 and g.expectedListedProfit==1065 and g.profit==0)
+assert(g.watch.profit==nil and g.watch.beforeDeposit==615 and g.expectedListedProfit==1065 and g.profit==0)
+lot.auctions[1].deposit=100
+g=L:GroupByID(1)
+assert(g.watch.profit==515 and g.watch.cancelDeposit==100 and g.profit==0)
 -- Other targeted categories do not erase a valid tracked market quote.
 now=now+10
 M.Record(FF.market,{},now,"targeted")

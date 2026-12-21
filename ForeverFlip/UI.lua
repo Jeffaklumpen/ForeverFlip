@@ -714,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.13-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.14-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -767,6 +767,7 @@ function UI:UpdateScanButton()
         self.fullButton:SetText("Full scan")
         self.fullButton:Disable()
         local t=FF.Targeted and FF.Targeted.active
+        self.scanLabel:SetTextColor(unpack(C.muted))
         if t and t.queue then self.scanLabel:SetText(string.format("Checking %d / %d items",t.checked+t.skipped,math.min(#t.queue,FF.Targeted.LIMIT)))
         elseif t then self.scanLabel:SetText("Searching categories...")
         else self.scanLabel:SetText("Scanning...") end
@@ -778,7 +779,9 @@ function UI:UpdateScanButton()
             self.fullButton:Disable()
         else self.fullButton:SetText("Full scan"); self.fullButton:Enable() end
         local age=latest and math.max(0,math.floor((time()-latest.at)/60))
-        self.scanLabel:SetText(age and (age==0 and "Updated just now" or ("Updated "..age.." min ago")) or "No scan yet")
+        local tone=not age and C.muted or (age<15 and C.green or (age<30 and C.warning or C.risk))
+        self.scanLabel:SetTextColor(unpack(tone))
+        self.scanLabel:SetText(age and ("Last scan "..age.." min ago") or "No scan yet")
     end
 end
 
@@ -1304,11 +1307,13 @@ function UI:BuildLedgerDetail(parent)
     self.ledgerOverviewExpected=text(expected,"-",15,-33,225,25,C.green,"LEFT",true)
     self.ledgerOverviewHint=text(expected,"",240,-31,208,13,C.muted)
     self.ledgerOverviewHint:SetWordWrap(true); self.ledgerOverviewHint:SetHeight(38)
-    local watchPanel=panel(overview,15,-369,465,108,C.surface,nil,"Card")
+    local watchPanel=panel(overview,15,-362,465,125,C.surface,nil,"Card")
     self.ledgerOverviewMarket=tooltipValue(watchPanel,"Lowest scanned price", -9)
     self.ledgerOverviewWatch=tooltipValue(watchPanel,"Market status", -33)
     self.ledgerOverviewNewPrice=tooltipValue(watchPanel,"Suggested new price each", -57)
-    self.ledgerOverviewRelist=tooltipValue(watchPanel,"Est. profit if repriced", -81)
+    self.ledgerCancelCost=tooltipValue(watchPanel,"Deposit lost if cancelled", -79)
+    self.relistLabel=text(watchPanel,"Profit after relisting",16,-101,234,15,C.muted)
+    self.ledgerOverviewRelist=text(watchPanel,"",251,-101,198,16,C.text,"RIGHT",true)
     self.ledgerOverviewSale=button(overview,"Record sale",15,-492,222,39,function() UI:ShowGroupSale() end,true)
     self.ledgerOverviewMore=button(overview,"More options",248,-492,232,39,function()
         UI.ledgerAdvanced=true; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
@@ -1322,8 +1327,13 @@ function UI:BuildLedgerDetail(parent)
     local body=self.ledgerDetailBody
     text(body,"Linked auction",15,-127,255,16,C.goldBright)
     self.ledgerAuctionLabel=text(body,"",15,-151,450,14,C.text)
+    function UI:ResetSaleFields()
+        self.ledgerMailInvoice=nil
+        self.ledgerQty:SetText("1"); self.ledgerProceeds:SetText(""); self.ledgerFees:SetText("")
+        self.ledgerRecordSale:Disable()
+    end
     self.ledgerAuctionNav=button(body,"Next auction",15,-176,140,31,function()
-        UI.ledgerMailInvoice=nil; UI.ledgerAuctionIndex=(UI.ledgerAuctionIndex or 1)+1; UI:RefreshLedgerDetail()
+        UI.editAuction=nil; UI:ResetSaleFields(); UI.ledgerDetailMessage:SetText(""); UI.ledgerAuctionIndex=(UI.ledgerAuctionIndex or 1)+1; UI:RefreshLedgerDetail()
     end)
     self.ledgerLink=button(body,"Link listing",165,-176,135,31,function()
         local l=FF.Ledger; local lot=UI.ledgerSelected
@@ -1331,6 +1341,7 @@ function UI:BuildLedgerDetail(parent)
         local candidate=candidates[UI.ledgerCandidateIndex or 1]
         if candidate and l:Link(lot,candidate) then
             UI.ledgerDetailMessage:SetText("Listing linked. Its auction ID will be monitored.")
+            UI:ResetSaleFields()
             UI.ledgerAuctionIndex=#lot.auctions
             UI.ledgerCandidateIndex=1
             UI:RefreshLedger()
@@ -1342,34 +1353,51 @@ function UI:BuildLedgerDetail(parent)
     self.ledgerCandidateLabel=text(body,"",15,-215,447,13,C.muted)
     self.ledgerAuctionDeposit=text(body,"",15,-234,447,13,C.muted)
     self.ledgerQty=edit(body,"Units sold",15,-270,100,"1",{"Record only units that have actually sold."})
-    self.ledgerProceeds=edit(body,"Net proceeds",126,-270,170,"0s",{"Enter actual sale proceeds after auction house fee; exclude returned deposits."})
-    self.ledgerFees=edit(body,"Lost fees",306,-270,159,"0s",{"Enter any lost deposits or additional fees. Do not double-count the auction fee."})
+    self.ledgerProceeds=edit(body,"Net proceeds (g)",126,-270,170,"",{"Enter actual sale proceeds after auction house fee; exclude returned deposits."})
+    self.ledgerFees=edit(body,"Lost fees (g)",306,-270,159,"",{"Enter any lost deposits or additional fees. Do not double-count the auction fee."})
     text(body,"Use actual proceeds from your mailbox, excluding returned deposits.",15,-315,447,13,C.muted)
-    button(body,"Record sale",15,-341,145,35,function()
+    self.ledgerRecordSale=button(body,"Record sale",15,-341,145,35,function()
         local lot=UI.ledgerSelected; local l=FF.Ledger
         local qty=tonumber(UI.ledgerQty:GetText())
-        local proceeds=M.ParseMoney(UI.ledgerProceeds:GetText(),"s")
-        local fees=M.ParseMoney(UI.ledgerFees:GetText(),"s")
+        local proceeds=M.ParseMoney(UI.ledgerProceeds:GetText(),"g")
+        local fees=M.ParseMoney(UI.ledgerFees:GetText(),"g")
         local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
         local ok=false
         local invoice=UI.ledgerMailInvoice
         if invoice and FF.MailTracker:IsUsed(invoice) then
             UI.ledgerDetailMessage:SetText("This mail has already been recorded. Check your history."); return
         end
-        if proceeds and fees and lot then
-            if a and (a.status=="Sold - record proceeds" or a.status=="Listed" or a.status=="Unknown - verify") then
-                if qty and qty<=a.qty then ok=l:ReconcileAuction(lot,a.id,proceeds,fees,qty) end
-            elseif l:AvailableToLink(lot)>= (qty or math.huge) then ok=l:RecordSale(lot,qty,proceeds,fees) end
+        if invoice and (invoice.qty~=qty or invoice.net~=proceeds or (a and not FF.MailTracker:MatchesSelected(a,invoice))) then
+            UI.ledgerDetailMessage:SetText("Mail values changed. Reopen this purchase to enter a manual sale."); return
+        end
+        if UI.ledgerFees:GetText()=="" then fees=0 end
+        if proceeds and proceeds>0 and fees and lot and qty then
+            ok=l:SaveManual(lot.itemID,invoice,function()
+                if a and (a.status=="Sold - record proceeds" or a.status=="Listed" or a.status=="Unknown - verify") then
+                    return l:ReconcileAuction(lot,a.id,proceeds,fees,qty)
+                elseif not invoice or not a then
+                    return l:AvailableToLink(lot)>=qty and l:RecordSale(lot,qty,proceeds,fees)
+                end
+            end)
         end
         UI.ledgerDetailMessage:SetText(ok and "Sale recorded." or "Check units, proceeds and linked auction status.")
-        if ok then
-            if invoice and invoice.qty==qty and invoice.net==proceeds then FF.MailTracker:MarkUsed(invoice) end
-            UI.ledgerMailInvoice=nil
-            UI.ledgerProceeds:SetText("0s"); UI.ledgerFees:SetText("0s"); UI:RefreshLedger()
-        end
+        if ok then UI:ResetSaleFields(); UI:RefreshLedger() end
     end,true)
-    button(body,"Record fee only",170,-341,150,35,function()
-        local fee=M.ParseMoney(UI.ledgerFees:GetText(),"s")
+    local function validateSale()
+        local n=tonumber(UI.ledgerQty:GetText())
+        local amount=M.ParseMoney(UI.ledgerProceeds:GetText(),"g")
+        local fees=UI.ledgerFees:GetText()
+        if n and n>0 and n%1==0 and amount and amount>0 and (fees=="" or M.ParseMoney(fees,"g")) then
+            UI.ledgerRecordSale:Enable()
+        else UI.ledgerRecordSale:Disable() end
+    end
+    for _,field in ipairs({self.ledgerQty,self.ledgerProceeds,self.ledgerFees}) do
+        field:SetScript("OnTextChanged",validateSale)
+        field:SetScript("OnEnterPressed",function(e) e:ClearFocus() end)
+    end
+    self.ledgerRecordSale:Disable()
+    self.ledgerRecordFee=button(body,"Record fee only",170,-341,150,35,function()
+        local fee=M.ParseMoney(UI.ledgerFees:GetText(),"g")
         local lot=UI.ledgerSelected
         local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
         local returned=a and (a.status=="Cancelled" or a.status=="Expired" or a.status=="Returned (manual)")
@@ -1377,10 +1405,14 @@ function UI:BuildLedgerDetail(parent)
             UI.ledgerDetailMessage:SetText("This listing's lost deposit is already recorded."); return
         end
         local ok
-        if fee and returned then ok=FF.Ledger:RecordAuctionFee(lot,a.id,fee,"manual")
-        elseif fee and fee>0 then ok=FF.Ledger:RecordFee(lot,fee) end
+        if lot and fee and fee>0 then
+            ok=FF.Ledger:SaveManual(lot.itemID,nil,function()
+                if returned then return FF.Ledger:RecordAuctionFee(lot,a.id,fee,"manual") end
+                return FF.Ledger:RecordFee(lot,fee)
+            end)
+        end
         UI.ledgerDetailMessage:SetText(ok and "Lost fee recorded." or "Enter the actual lost fee first.")
-        if ok then UI.ledgerFees:SetText("0s"); UI:RefreshLedger() end
+        if ok then UI.ledgerFees:SetText(""); UI:RefreshLedger() end
     end)
     button(body,"Mark returned",330,-341,135,35,function()
         local lot=UI.ledgerSelected; local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
@@ -1397,17 +1429,18 @@ function UI:BuildLedgerDetail(parent)
             UI.ledgerDetailMessage:SetText(ok and "Requested owned auctions. Select a matching listing." or "Open the Auctions tab to load owned listings.")
         else UI.ledgerDetailMessage:SetText("Open the Auctions tab and try again.") end
     end)
-    button(body,"Fill from sale mail",240,-391,225,34,function()
+    self.ledgerFillMail=button(body,"Fill from sale mail",240,-391,225,34,function()
         local lot=UI.ledgerSelected
         local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
         local expected=a and a.status=="Sold - record proceeds" and a.qty or nil
-        local candidates=FF.Ledger:SaleInvoices(lot,expected)
-        UI.ledgerMailInvoice=nil
+        local candidates=FF.Ledger:SaleInvoices(lot,expected,a)
+        UI:ResetSaleFields()
         if #candidates==1 then
             UI.ledgerMailInvoice=FF.MailTracker and candidates[1] or nil
             UI.ledgerQty:SetText(tostring(candidates[1].qty))
             UI.ledgerProceeds:SetText(money(candidates[1].net))
-            UI.ledgerFees:SetText("0s")
+            UI.ledgerFees:SetText("")
+            validateSale()
             UI.ledgerDetailMessage:SetText("Filled from matching mail. Verify this is the correct sale, then click Record sale.")
         else
             UI.ledgerDetailMessage:SetText(#candidates>1 and "Multiple matching sales. Enter the correct amount manually." or "No unique saved or inbox invoice found. Open your mailbox or enter proceeds manually.")
@@ -1425,6 +1458,14 @@ function UI:BuildLedgerDetail(parent)
         UI.ledgerAdvanced=false; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
     end)
     self.ledgerDeletePurchase=button(body,"Delete purchase",240,-497,225,34,function() UI:ShowDeleteFlip(false) end)
+    self.undoManual=button(body,"Undo last entry",15,-542,450,34,function()
+        local lot=UI.ledgerSelected
+        if lot and FF.Ledger:UndoManual(lot.itemID) then
+            UI:ResetSaleFields(); UI:RefreshLedger()
+            UI.ledgerDetailMessage:SetText("Last manual entry undone for this item.")
+        else UI.ledgerDetailMessage:SetText("The ledger changed. Undo is unavailable.") end
+    end)
+    tooltip(self.undoManual,"Undo last entry",{"Reverses this item's last manual sale or fee this session, including all purchases in a split sale."})
     local add=panel(p,10,-100,475,315,C.root,C.gold,"Ornate")
     self.addPurchasePanel=add; add:SetFrameLevel(p:GetFrameLevel()+15); add:EnableMouse(true)
     text(add,"Add missing purchase",15,-15,400,20,C.goldBright)
@@ -1460,6 +1501,12 @@ function UI:BuildLedgerDetail(parent)
         if not g then return end
         local candidates=FF.Ledger:SaleInvoices({name=g.name,qty=g.remaining,soldQty=0})
         UI.groupMailInvoice=nil
+        UI.groupSaleIncome:SetText("")
+        if FF.MailTracker then
+            for i=#candidates,1,-1 do
+                if not FF.Ledger:GroupInvoiceMatches(g.itemID,candidates[i]) then table.remove(candidates,i) end
+            end
+        end
         if #candidates==1 then
             UI.groupMailInvoice=FF.MailTracker and candidates[1] or nil
             UI.groupSaleQty:SetText(tostring(candidates[1].qty))
@@ -1478,13 +1525,28 @@ function UI:BuildLedgerDetail(parent)
         if invoice and FF.MailTracker:IsUsed(invoice) then
             UI.groupSaleMessage:SetText("This mail has already been recorded. Check your history."); return
         end
-        if g then ok,why=FF.Ledger:RecordGroupSale(g.itemID,n,income) end
+        if invoice and (invoice.qty~=n or invoice.net~=income or not g or not FF.Ledger:GroupInvoiceMatches(g.itemID,invoice)) then
+            UI.groupSaleMessage:SetText("Mail values changed. Reopen the form to enter a manual sale."); return
+        end
+        if g then
+            ok,why=FF.Ledger:SaveManual(g.itemID,invoice,function()
+                return FF.Ledger:RecordGroupSale(g.itemID,n,income)
+            end)
+        end
         if ok then
-            if invoice and invoice.qty==n and invoice.net==income then FF.MailTracker:MarkUsed(invoice) end
             UI.groupMailInvoice=nil
             sale:Hide(); UI:RefreshLedger()
         else UI.groupSaleMessage:SetText(why or "Check the amount and number sold.") end
     end,true)
+    local function validateGroupSale()
+        local qty=tonumber(UI.groupSaleQty:GetText())
+        local net=M.ParseMoney(UI.groupSaleIncome:GetText(),"g")
+        if qty and qty>0 and qty%1==0 and net and net>=qty then UI.groupSaleSave:Enable()
+        else UI.groupSaleSave:Disable() end
+    end
+    self.groupSaleIncome:SetScript("OnTextChanged",validateGroupSale)
+    self.groupSaleQty:SetScript("OnTextChanged",validateGroupSale)
+    self.groupSaleSave:Disable()
     button(sale,"Cancel",245,-250,215,42,function() sale:Hide() end)
     sale:Hide()
     self.pendingBody=CreateFrame("Frame",nil,p); self.pendingBody:SetAllPoints(p)
@@ -1579,7 +1641,7 @@ function UI:ShowGroupSale()
     local group=self:CurrentLedgerGroup()
     if not group or group.remaining<=0 then return end
     if self.addPurchasePanel then self.addPurchasePanel:Hide() end
-    self.groupSaleQty:SetText("1"); self.groupSaleIncome:SetText("")
+    self.groupSaleQty:SetText("1"); self.groupSaleIncome:SetText(""); self.groupSaleSave:Disable()
     self.groupSaleMessage:SetText("Enter actual gold received, excluding any returned auction deposit. Only record items you know have sold.")
     self.groupSalePanel:Show()
 end
@@ -1594,9 +1656,10 @@ function UI:OpenLedgerDetail(p,pending,advanced)
     if self.groupSalePanel then self.groupSalePanel:Hide() end
     self.ledgerSelected,self.ledgerSelectedPending=p,pending
     self.ledgerAdvanced=advanced==true
+    self.editAuction,self.editLot=nil,nil
     self.ledgerAuctionIndex,self.ledgerCandidateIndex=1,1
     self.ledgerDetailMessage:SetText("")
-    self.ledgerQty:SetText("1"); self.ledgerProceeds:SetText("0s"); self.ledgerFees:SetText("0s")
+    self:ResetSaleFields()
     self.ledgerDetail:Show()
     self:RefreshLedgerDetail()
 end
@@ -1638,7 +1701,9 @@ function UI:RefreshLedgerOverview(g)
     self.ledgerOverviewWatch:SetText(w.label or "Not checked")
     self.ledgerOverviewWatch:SetTextColor(unpack(w.warning and C.warning or (w.label=="At market price" and C.green or C.muted)))
     self.ledgerOverviewNewPrice:SetText(w.relist and money(w.relist) or "-")
-    self.ledgerOverviewRelist:SetText(w.profit~=nil and signedMoney(w.profit) or "-")
+    self.ledgerCancelCost:SetText(w.cancelDeposit and money(w.cancelDeposit) or (w.beforeDeposit and "Unknown" or "-"))
+    self.relistLabel:SetText(w.beforeDeposit and not w.cancelDeposit and "Profit before deposit" or "Profit after relisting")
+    self.ledgerOverviewRelist:SetText(w.beforeDeposit and signedMoney(w.profit or w.beforeDeposit) or "-")
     self.ledgerOverviewRelist:SetTextColor(unpack(w.profit~=nil and (w.profit>=0 and C.green or C.warning) or C.muted))
     if g.missing>0 then
         self.ledgerOverviewAdd:SetText("Add "..g.missing.." missing items")
@@ -1668,7 +1733,8 @@ function UI:RefreshLedgerDetail()
         self:RefreshLedgerOverview(group)
         return
     end
-    self.ledgerDetail:SetHeight(553)
+    self.ledgerDetail:SetHeight(599)
+    if l.undo and l.undo[p.itemID] then self.undoManual:Enable() else self.undoManual:Disable() end
     self.ledgerOverview:Hide(); self.ledgerDetailBody:Show(); self.ledgerDetailMessage:Show()
     self.ledgerDetailInfo:SetText(p.qty.." bought for "..money(p.cost).."  |  "..l:Remaining(p).." remaining")
     self.ledgerDetailInfo:SetTextColor(unpack(C.muted))
@@ -1688,7 +1754,12 @@ function UI:RefreshLedgerDetail()
     elseif a and a.deposit~=nil then depositText="Posting deposit: "..money(a.deposit) end
     self.ledgerAuctionDeposit:SetText(a and depositText or "")
     self.ledgerAuctionDeposit:SetTextColor(unpack(a and a.depositNeedsReview and C.warning or C.muted))
-    if a and a.status=="Sold - record proceeds" then self.ledgerQty:SetText(tostring(a.qty)) end
+    if self.editAuction~=a or self.editLot~=p or self.editStatus~=(a and a.status) then
+        self.editStatus=a and a.status
+        self.editAuction,self.editLot=a,p
+        self:ResetSaleFields()
+        if a and a.status=="Sold - record proceeds" then self.ledgerQty:SetText(tostring(a.qty)) end
+    end
     local candidates=l:Candidates(p)
     self.ledgerCandidateIndex=((self.ledgerCandidateIndex or 1)-1)%math.max(1,#candidates)+1
     local c=candidates[self.ledgerCandidateIndex]

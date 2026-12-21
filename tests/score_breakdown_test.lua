@@ -74,3 +74,33 @@ FF.DemandImport.items[1].sold=0
 D:Enrich(op,item,key,time())
 assert(op.flipScore==0 and op.scoreBreakdown.kind=="zero" and op.scoreBreakdown.final==0)
 print("Exact score contributions, unearned points, sequential cap deductions, advisory quantity cap, unknown and zero cases passed")
+
+-- Boundaries apply after rounding and never raise a weaker base score.
+local sample={daily=200,sold=200,hours=24,sure=200,avg=20000,age=0}
+local proof={count=5,span=21600,spread=0}
+local trade={units=1,cost=10000,sell=16000,priceEvidence=proof}
+local function ceiling(want)
+    local v,_,t=D:SafetyScore(trade,{levels={}},sample,time())
+    check(t,v)
+    assert(#t.caps==(want and 1 or 0))
+    if want then assert(t.caps[1].max==want and v==math.min(t.base,want)) end
+end
+for _,pair in ipairs({{0,69},{1,74},{19,74},{20,79},{49,79},{50,89},{99,89},{100}}) do
+    sample.sure=pair[1]; ceiling(pair[2])
+end
+sample.sure=200
+for _,pair in ipairs({{.1999},{1.2-1,89},{.3499,89},{.35,79},{.4999,79},{.50,69}}) do
+    proof.spread=pair[1]; ceiling(pair[2])
+end
+proof.count=4; ceiling(nil)
+proof.count=5; proof.span=21599; ceiling(nil)
+proof.span=21600; proof.spread=0
+for _,pair in ipairs({{299,59},{300,69},{499,69},{500,79},{999,79},{1000}}) do
+    trade.sell=math.ceil((10000+pair[1])*100/95)
+    ceiling(pair[2])
+end
+proof.spread=.55; sample.sure=1; trade.sell=10800
+local combined,_,details=D:SafetyScore(trade,{levels={}},sample,time())
+check(details,combined)
+assert(#details.caps==3 and combined<=59)
+print("Confirmed share, price history and net ROI boundaries passed")

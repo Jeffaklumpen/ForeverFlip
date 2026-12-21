@@ -2,10 +2,14 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.7.13-alpha — automatic lost-deposit accounting for cancelled and expired linked auctions, with clear profit totals and manual review for unknown deposits.** All purchases require native WoW confirmation. No background purchases.
+**Version 0.7.14-alpha** tightens Score limits, checks sale receipts against the selected auction, and includes cancellation deposits in relisting estimates. All purchases require native WoW confirmation.
 
 
 ## My Flips
+
+- Bare sale amounts and fees use gold. Type `25s` for silver or `2g 50s` for mixed amounts. Blank optional fees mean no extra charge. Sales and standalone manual fees require positive amounts. Switching auctions clears the form.
+- **More options → Undo last entry** reverses the most recent manual sale or fee for this item during this session. A split sale is reversed together. Further changes to the item's purchases or listings can prevent undo. The original receipt becomes available for manual review and will not be automatically reapplied. Undo does not affect the actual auction house or mailbox.
+- **Last scan** is green for less than 15 minutes, amber from 15 minutes and red from 30 minutes. This is the age of the latest scan, which may cover only selected categories.
 
 - To remove an item group, open the row in **My Flips**, click **Delete flip**, and confirm. To remove just one purchase from that group, use **More options**, navigate to the correct purchase, and click **Delete purchase**. Deletion permanently removes the selected purchase(s), sales, and realized profit from the ledger, and immediately updates totals. It never cancels AH listings, takes mail, changes bags, or refunds gold. Known deleted listing/purchase IDs and minimal mail-matching markers are retained to prevent automatic re-import or incorrect relinking; physical owned listings still count for purchase-risk calculations. Pending purchase requests can be discarded separately after verification.
 - Click an item to see all its purchases together: number bought/listed/sold, total spent, average buy price, listing price, actual profit earned and estimated profit if all remaining units sell. The estimate uses the actual listed buyouts minus the AH fee and remaining purchase cost; it is hidden for missing purchase costs or partially listed stock. **Record sale** opens a simple quantity and received-gold form; the player confirms actual proceeds, and the ledger allocates them across matching purchase lots, prioritizing server-confirmed sold auctions. The form refuses active listings that cannot be matched to a sale. Use sale mail to fill a unique matching invoice, or enter the real amount manually. **More options** contains the individual auction/purchase linking, lost fees and other advanced corrections. Existing data are preserved.
@@ -13,7 +17,7 @@ An experimental Auction House flip finder for World of Warcraft: Forever, coveri
 - Native buyout and commodity confirmation hooks observe purchases of items already being flipped, even after the ForeverFlip buy review closes. A purchase is added only when matching server confirmation arrives; item buyout IDs are deduplicated. No protected buy call is made.
 - Missing old purchases cannot be reconstructed from current listings. If more units are listed than the recorded remaining purchases, click the item and **Add missing items**, then enter the actual total paid for the extra units. No cost is invented. Owned auction IDs are linked to matching recorded lots oldest-first when quantities fit; auctions that span purchase lots remain visible in the summary but cannot be auto-linked to a single lot. Paid sale invoices are recorded automatically only when reliably matched; uncertain cases require confirmation.
 - The minimum return percentage and Return column have been removed. Max spend, minimum gold profit and minimum sales/day remain; old min-return settings are ignored.
-- My Flips now compares your listing price with the lowest asking price from the latest usable market scan. **Undercut** means all currently recorded listings for that item are priced above the scanned low; **At market price** is a price match, not proof of a sale. Mixed listing prices are shown separately. Open an item for the scanned low, age, status, suggested new price and estimated profit if all remaining stock is repriced. The latter is only shown when complete tracked stock is listed; it excludes lost deposits. Nothing is cancelled or relisted automatically. Run **Refresh listings** and a selected-category or full scan to refresh the two snapshots. Comparisons older than 30 minutes or from a different selected market are not presented as current, and missing/ambiguous/gear prices do not create alerts.
+- My Flips now compares your listing price with the lowest asking price from the latest usable market scan. **Undercut** means all currently recorded listings for that item are priced above the scanned low; **At market price** is a price match, not proof of a sale. Mixed listing prices are shown separately. Open an item for the scanned low, age, status, suggested new price and estimated profit if all remaining stock is repriced. For fully listed tracked stock, the estimate deducts the deposit lost on cancellation. If any deposit is unknown, the estimate is labeled **Profit before deposit**. Projected costs do not change realized profit. Nothing is cancelled or relisted automatically. Run **Refresh listings** and a selected-category or full scan to refresh the two snapshots. Comparisons older than 30 minutes or from a different selected market are not presented as current, and missing/ambiguous/gear prices do not create alerts.
 
 ## Sales speed (optional, Windows)
 
@@ -33,7 +37,17 @@ Hover over a Discover item and hold **Shift** to show the four scoring groups, e
 - **Price stability (20 points):** compare prior cheapest asks from the last 3 days. Spread = highest / lowest - 1; stability = clamp(1 - spread / 65%, 0, 1). History confidence = min(scans / 5, 1) × min(hours spanned / 6, 1). Blend stability with a neutral 50% baseline using that confidence; without history use 50%. The proposed price does not earn extra points for fitting the average. A price above the recent average instead limits this factor to clamp(1 - 3 × premium, 0, 1) (50% if no average). Points = 20 × the lower of the blended history value and price-fit limit.
 - **Sales data reliability (15 points):** up to 4 points for observation hours / 24, 4 for observed units / 15, 4 for confirmed units / observed units (zero if inferred-only or unknown), and 3 for freshness = 1 - age in hours / 24. All four ratios are clamped to 0–1.
 
-Sum the four factor values and round to the nearest integer. Only critical risks can impose an extra ceiling: price loss after fee (15), proposed sell price over 25% above recent average (25), missing average (49); sales data over 12h old (49), fewer than 3 observed sales (59), inferred-only/no confirmed sales (79); auction scan over 8h old (39) or over 2h old (59); quantity above the recommended amount (39). Only the most restrictive applicable ceiling within each risk group is used. Each active ceiling displays its maximum and additional deduction (zero if the score is already below the ceiling). Ordinary volatility, thin profit margin, competition and smaller samples lower their weighted factors rather than adding repeated caps. No sales detected = 0; missing usable sales data = Unknown. Displayed fractions are rounded; the calculation uses full precision.
+Sum the four factors and round to the nearest integer. The lowest applicable ceiling wins. Shift shows each active ceiling and its incremental deduction. No detected sales gives 0. Missing usable data gives Unknown.
+
+| Risk | Score ceiling |
+| --- | --- |
+| Confirmed share of observed sales | 0% or unknown → 69, above 0% to below 10% → 74, 10% to below 25% → 79, 25% to below 50% → 89 |
+| Spread over at least five observations spanning at least six hours | ≥20% → 89, ≥35% → 79, ≥50% → 69 |
+| ROI after AH fee | <3% → 59, <5% → 69, <10% → 79 |
+| Price risk | Loss or break-even at recent average → 15, suggested price over 25% above average → 25, missing average → 49 |
+| Sales sample | Over 12 hours old → 49, fewer than three sales → 59 |
+| Scan age | Over two hours → 59, over eight hours → 39 |
+| Above recommended quantity | 39 |
 
 
 ## Smart buy quantities
@@ -85,6 +99,10 @@ The native handoff and quote cancellation are tested in mocks; actual native UI 
 
 ## My Flips
 
+- Bare sale amounts and fees use gold. Type `25s` for silver or `2g 50s` for mixed amounts. Blank optional fees mean no extra charge. Sales and standalone manual fees require positive amounts. Switching auctions clears the form.
+- **More options → Undo last entry** reverses the most recent manual sale or fee for this item during this session. A split sale is reversed together. Further changes to the item's purchases or listings can prevent undo. The original receipt becomes available for manual review and will not be automatically reapplied. Undo does not affect the actual auction house or mailbox.
+- **Last scan** is green for less than 15 minutes, amber from 15 minutes and red from 30 minutes. This is the age of the latest scan, which may cover only selected categories.
+
 - Confirmed buy lots, quantity, total cost, sold quantity, actual net proceeds, realized P/L, open inventory cost and status are stored separately per character.
 - After posting from the normal Auction House, open its Auctions tab or use Refresh listings. Matching active listings are linked to tracked purchases when sufficient tracked quantity exists. More options allows manual linking if needed. The ledger monitors exact auction IDs for available sold, cancelled and expired notifications. A missing auction is not treated as sold.
 - Open your mailbox and allow it to load before using Open All. ForeverFlip captures paid seller receipts immediately, on inbox updates, around native collection requests (read-only secure hooks), and periodically while the mailbox is open. It preserves a valid paid receipt even if the attached gold was just collected but the seller invoice still exposes the unambiguous winning bid and fee. Incomplete seller receipts are also saved for review rather than silently discarded. Captured receipts are saved per character and survive collection, closing the mailbox and normal logout/reload. Identical receipts are a multiset; a complete inbox update showing removal separates a later identical receipt from an already-recorded one. A unique matching linked auction can be reconciled even if the sale notification was delayed until login. Matching requires item name, exact quantity, total sale price, verified net proceeds (excluding returned deposit), plausible timing and no conflicting records. Connected sets with a complete matching assignment can be reconciled even when candidate lists differ; explicit sold links can resolve an otherwise ambiguous set. A fresh owned-auction snapshot can resolve remaining uncertainty. Opening My Flips or receiving updated auction information retries saved mail. An absent auction alone is never treated as proof of a sale. Unknown or conflicting invoices remain available for manual review, and missing linked purchases are never invented. Type **/fflip mail** to see saved/recorded receipts and exact reasons for unmatched ones. The mailbox is read-only: the addon never takes attachments. Approximate fingerprints and multiset matching prevent repeated imports, including after reload and upgrading older saved data. The API does not expose a stable mail ID, so indistinguishable invoices never observed or separated by a complete update and mail removed before the first readable snapshot may still need manual recording. Mail already collected before this version cannot be reconstructed if it was never saved. Live compatibility and timing still need in-game verification.
@@ -116,6 +134,7 @@ The native handoff and quote cancellation are tested in mocks; actual native UI 
 
 ## Tests
 
+Deposit tracking and fee reversal: `lua5.1 tests/deposits_test.lua`.
 Pure market calculations: `lua5.1 tests/market_test.lua` (from the repo root).
 Mocked UI and launcher wiring: `lua5.1 tests/ui_test.lua`.
 Mocked targeted query state machine: `lua5.1 tests/targeted_test.lua`.
