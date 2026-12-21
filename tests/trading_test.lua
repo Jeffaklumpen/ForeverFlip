@@ -309,6 +309,9 @@ assert(#M.Find(vmarket,vs,600)==0)
 vbook[1].hasOwn=nil
 local levels={{qty=6,total=600}}
 assert(not T.Plan(vop,{{qty=6,total=600,own=true}},vs,600))
+payout=nil
+assert(#M.Find(vmarket,vs,600)==1)
+assert(not T.Plan(vop,levels,vs,600)) -- no cached price for buying
 payout=0
 assert(not T.Plan(vop,levels,vs,600))
 assert(#M.Find(vmarket,vs,600)==0)

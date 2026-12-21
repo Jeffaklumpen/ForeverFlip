@@ -62,6 +62,10 @@ for _,method in ipairs({
     "StartMoving","StopMovingOrSizing","SetColorTexture","SetTexCoord","RegisterEvent","SetNormalTexture",
     "SetHighlightTexture","SetShadowOffset","RegisterForClicks",
 }) do Frame[method]=function() end end
+local itemEvents
+function Frame:RegisterEvent(event)
+    if event=="ITEM_DATA_LOAD_RESULT" then itemEvents=self end
+end
 UIParent=new("Frame","UIParent")
 function CreateFrame(kind,name,parent) return new(kind,name,parent or UIParent) end
 GameTooltip=new("Frame","GameTooltip")
@@ -530,3 +534,42 @@ U.rows[1]:Run("OnEnter")
 assert(U.tradeTooltip.history:GetText():find("+70c net",1,true))
 U.rows[1]:Run("OnLeave")
 print("Realized profit badges, fees, undo, partial sales and reused rows passed")
+
+-- A late item load must not reshuffle page two or start a cache reload loop.
+FF.character={}; FF.market=M.NewMarket()
+FF.settings.sortKey="flipScore"; FF.settings.sortAscending=false
+local available,book,requests={},{},0
+C_Item.GetItemInfo=function(id)
+    if available[id] then return "Stone "..id,nil,nil,nil,nil,nil,nil,20,nil,nil,available[id] end
+end
+C_Item.RequestLoadItemDataByID=function() requests=requests+1 end
+for id=201,210 do
+    M.Add(book,id,"Stone "..id,1,100,123,"Trade Goods")
+    if id<210 then available[id]=200 end
+end
+now=now+1; M.Record(FF.market,book,now,"all"); U:Refresh(true)
+assert(#U.results==9 and M.vendorPending[210])
+U.nextButton:Run("OnClick")
+assert(U.page==2 and U.rows[1].result.id==208)
+available[208]=nil
+available[210]=500
+itemEvents:Run("OnEvent","ITEM_DATA_LOAD_RESULT",210,true)
+available[210]=nil
+local before=requests
+U.frame:Run("OnUpdate",2)
+assert(U.page==2 and U.rows[1].result.id==208 and #U.results==9)
+U.prevButton:Run("OnClick")
+U.frame:Run("OnUpdate",2)
+assert(#U.results==10 and U.rows[1].result.id==210 and not U.vendorDirty)
+U.nextButton:Run("OnClick")
+assert(U.rows[2].result.id==208 and U.rows[2].result.vendor)
+assert(requests==before)
+U:Refresh(false)
+assert(#U.results==10)
+available[208]=0
+itemEvents:Run("OnEvent","ITEM_DATA_LOAD_RESULT",208,true)
+U.prevButton:Run("OnClick"); U.frame:Run("OnUpdate",2)
+assert(#U.results==9)
+now=now+1; M.Record(FF.market,book,now,"all"); U:Refresh(true)
+assert(#U.results==8)
+print("Stable vendor paging, late load, temporary eviction, zero price and fresh snapshot passed")

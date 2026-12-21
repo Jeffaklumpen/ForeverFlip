@@ -428,27 +428,64 @@ end
 -- GetItemInfo's eleventh return is the merchant payout per unit.
 -- Unknown or unsellable items never produce a vendor quote.
 M.vendorPending={}
-function M.VendorPrice(id)
+function M.VendorPrice(id,noRequest)
     local getter=(C_Item and C_Item.GetItemInfo) or GetItemInfo
     if not getter then return end
     local ok,name,_,_,_,_,_,_,stack,_,_,price=pcall(getter,id)
     if not ok then return end
     if not name then
-        if not M.vendorPending[id] and C_Item and C_Item.RequestLoadItemDataByID then
+        if not noRequest and not M.vendorPending[id] and C_Item and C_Item.RequestLoadItemDataByID then
             M.vendorPending[id]=true
-            pcall(C_Item.RequestLoadItemDataByID,id)
+            if not pcall(C_Item.RequestLoadItemDataByID,id) then M.vendorPending[id]=nil end
         end
         return
     end
     M.vendorPending[id]=nil
     if type(price)=="number" and price>0 and price%1==0 then return price,stack end
+    if price==0 then return nil,nil,true end
+end
+
+-- Discover only. Keep the last known quote for this snapshot in memory.
+-- Purchase checks and sale confirmation always use VendorPrice directly.
+local quoteSnapshot,quotes
+local function displayQuotes(latest)
+    if quoteSnapshot~=latest then
+        quoteSnapshot,quotes=latest,{}
+    end
+    return quotes
+end
+function M.UpdateVendorQuote(latest,id,loaded,low)
+    local cache=displayQuotes(latest)
+    local previous=cache[id]
+    local price,stack,unsellable=M.VendorPrice(id,loaded)
+    -- Most item loads cannot yield a vendor offer. Skip those redraws.
+    if price then
+        low=low or M.Prices(latest.book[id])[1]
+        if not low or price<=low then price,unsellable=nil,true end
+    end
+    if price then
+        if previous and previous.price==price and previous.stack==stack then return false end
+        cache[id]={price=price,stack=stack}
+        return true
+    elseif unsellable and previous then
+        cache[id]=nil
+        return true
+    end
+    return false
 end
 
 -- Merchant sales need no competing tier. Stop at the last profitable
 -- price, even when only part of its supply fits the budget.
-function M.VendorOffer(id,item,prices,cap,minimum,at)
+function M.VendorOffer(id,item,prices,cap,minimum,at,latest,background)
     if not prices[1] or prices[1]>cap then return end
-    local sell,stack=M.VendorPrice(id)
+    local sell,stack
+    if latest then
+        if not background then M.UpdateVendorQuote(latest,id,false,prices[1]) end
+        local quote=displayQuotes(latest)[id]
+        if quote then sell,stack=quote.price,quote.stack end
+    else
+        sell,stack=M.VendorPrice(id)
+    end
     if not sell or sell<=prices[1] then return end
     local qty,cost,ceiling=0,0,nil
     for _,unit in ipairs(prices) do
@@ -471,7 +508,7 @@ end
 -- historical median of previous cheapest prices when 3+ samples exist.
 -- Before then, reject unusually large gaps (> 2x estimated sale price relative
 -- to buy price) and thin comparison tiers instead of presenting outliers as bargains.
-function M.Find(market, settings, money)
+function M.Find(market, settings, money, background)
     if not market or not market.latest then return {} end
     local latest = market.latest
     local results = {}
@@ -484,7 +521,7 @@ function M.Find(market, settings, money)
     for id, item in pairs(latest.book) do
         local category = M.Category(item)
         local prices = not item.hasOwn and M.Selected(settings, category) and M.Prices(item) or {}
-        local vendor=M.VendorOffer(id,item,prices,cap,settings.minProfit or 1000,latest.at)
+        local vendor=M.VendorOffer(id,item,prices,cap,settings.minProfit or 1000,latest.at,latest,background)
         if vendor then
             results[#results+1]=vendor
         elseif #prices >= 2 then

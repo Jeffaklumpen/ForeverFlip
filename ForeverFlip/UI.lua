@@ -684,7 +684,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.19-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.20-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -696,9 +696,9 @@ function UI:Build()
         watchElapsed=watchElapsed+dt
         if elapsed >= 1 then
             elapsed=0; UI:UpdateScanButton()
-            if UI.vendorDirty and UI.currentTab~="ledger" and not FF:IsScanning()
+            if UI.vendorDirty and UI.page==1 and UI.currentTab~="ledger" and not FF:IsScanning()
                 and not UI.hoverRow and not (FF.Buy and FF.Buy.active) then
-                UI.vendorDirty=nil; UI:Refresh(false)
+                UI:Refresh(false,true)
             end
         end
         if watchElapsed>=30 then
@@ -782,8 +782,9 @@ function UI:SortBy(key)
     self:Render()
 end
 
-function UI:Refresh(reset)
+function UI:Refresh(reset,background)
     if not self.frame then return end
+    self.vendorDirty=nil
     self.marketName:SetText(FF.marketKey or "Choose your market in Settings")
     local s = FF.settings
     s.categories,s.category=nil,nil
@@ -800,7 +801,7 @@ function UI:Refresh(reset)
         refreshButton(b)
     end
     local available = GetMoney()
-    self.results,self.smartCaution = M.Find(FF.market, s, available)
+    self.results,self.smartCaution = M.Find(FF.market, s, available, background)
     if (self.smartCaution or 0)>0 then
         self.scanScope:SetText(self.smartCaution.." need quantity review")
     end
@@ -894,7 +895,12 @@ itemEvents:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 itemEvents:SetScript("OnEvent", function(_, event, id, success)
     if M.vendorPending[id] then
         M.vendorPending[id]=nil
-        if success and FF.market and FF.market.latest and FF.market.latest.book[id] then UI.vendorDirty=true end
+        local latest=FF.market and FF.market.latest
+        -- Capture only this arrival. Re-querying every item on each event
+        -- can evict other prices and start another load/refresh cycle.
+        if success and latest and latest.book[id] and M.UpdateVendorQuote(latest,id,true) then
+            UI.vendorDirty=true
+        end
         if success and UI.ledgerSelected and UI.ledgerSelected.itemID==id and UI.ledgerDetail and UI.ledgerDetail:IsShown() then
             UI:RefreshLedgerDetail()
         end
