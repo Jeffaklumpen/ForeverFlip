@@ -250,19 +250,11 @@ end
 function UI:UpdateRowItem(row, request)
     local r = row.result
     if not r then return end
-    local name, icon, ready = self:ResolveItem(r, request)
+    local name, icon = self:ResolveItem(r, request)
     row.itemName:SetText(name)
     row.icon:SetTexture(icon)
-    if not ready then
-        row.detail:SetText("Item data loading")
-        row.detail:SetTextColor(0.9, 0.75, 0.48)
-    elseif r.historyBased then
-        row.detail:SetText(r.category .. "  |  " .. r.samples .. " price scans")
-        row.detail:SetTextColor(0.56, 0.83, 0.65)
-    else
-        row.detail:SetText(r.category .. "  |  Early estimate")
-        row.detail:SetTextColor(0.95, 0.77, 0.46)
-    end
+    row.detail:SetText((r.vendor and "VENDOR" or "AH").."  |  "..r.category)
+    row.detail:SetTextColor(unpack(r.vendor and C.goldBright or C.muted))
 end
 
 local function tooltipValue(parent, label, y, color)
@@ -304,7 +296,7 @@ function UI:BuildTradeTooltip()
     f.activityHint:SetWordWrap(true); f.activityHint:SetHeight(43)
     f.source=text(f,"",16,-463,358,11,C.muted)
     f.source:SetWordWrap(true); f.source:SetHeight(34)
-    text(f,"Hold Shift: score details  |  Click: live prices",16,-512,358,12,C.goldBright)
+    f.footer=text(f,"Hold Shift: score details  |  Click: live prices",16,-512,358,12,C.goldBright)
     f:Hide()
     self.tradeTooltip=f
     return f
@@ -443,7 +435,7 @@ function UI:UpdateTradeTooltipMode(force)
     local row=self.hoverRow
     if not row then return end
     if not row.result or not row:IsShown() then self:HideTradeTooltip(); return end
-    local shift=not not (IsShiftKeyDown and IsShiftKeyDown())
+    local shift=not row.result.vendor and not not (IsShiftKeyDown and IsShiftKeyDown())
     if not force and shift==self.hoverShift then return end
     self.hoverShift=shift
     if shift then
@@ -462,12 +454,13 @@ function UI:ShowTradeTooltip(row)
     local name,icon=self:ResolveItem(r,true)
     f.itemName:SetText(name)
     f.itemIcon:SetTexture(icon)
-    f.itemMeta:SetText(r.category.."  |  "..(r.saleCapped and "Based on recent sales price" or (r.historyBased and (r.samples.." price scans") or "Early estimate")))
+    f.itemMeta:SetText("AH  |  "..(r.samples or 0).." price scans"..(r.saleCapped and "  |  Sale cap" or ""))
     f.net:SetText("+"..money(r.net))
     f.quantity:SetText(tostring(r.units).." units")
     f.stockLimit:SetText(r.smartLimit and (r.smartLimit.." units"..((r.held or 0)>0 and (" | "..r.held.." held") or "")) or "-")
     f.stockLimit:SetTextColor(unpack(r.overLimit and C.warning or C.text))
-    f.buy:SetText(money(r.buy))
+    f.footer:SetText(r.vendor and "Click to check live prices" or "Hold Shift: score details  |  Click: live prices")
+    f.buy:SetText(r.vendor and r.low~=r.buy and (money(r.low).." - "..money(r.buy)) or money(r.buy))
     f.cost:SetText(money(r.cost))
     f.sell:SetText(money(r.sell))
     local d=r.demand
@@ -482,6 +475,12 @@ function UI:ShowTradeTooltip(row)
     f.activityHint:SetText(r.scoreReason or hint)
     f.source:SetText(d and ("Score is a risk estimate, not a guarantee. auctionhouse.tk.gg | "..math.floor(d.age/3600).."h old.")
         or "Sales are estimated separately from live AH prices.")
+    if r.vendor then
+        f.itemMeta:SetText("VENDOR  |  "..r.category)
+        f.score:SetText("N/A")
+        f.activityHint:SetText("Sell to an NPC for "..money(r.sell*r.units).." total. No AH selling fee or deposit.")
+        f.source:SetText("After selling, confirm the quantity in My Flips > Sold to vendor.")
+    end
     f:ClearAllPoints()
     f:SetPoint("BOTTOMLEFT",row,"TOPLEFT",42,5)
     self.hoverRow=row
@@ -614,7 +613,7 @@ function UI:Build()
     self.profit=edit(discover,"Minimum profit",461,-276,168,M.MoneyInput(s.minProfit),
         {"Minimum estimated total net profit.","Examples: 50s, 2g, 1g 25s. A bare number means silver."})
     self.minSold=edit(discover,"Min sold / day",649,-276,168,s.minSold or 0,
-        {"Estimated market units sold per day (not your sales).","Enter 0 to allow unknown sales data, or e.g. 10 to require at least 10 estimated sales per day."})
+        {"AH flips only. Vendor sales do not depend on demand.","Enter 0 to allow unknown sales data, or e.g. 10 to require at least 10 estimated sales per day."})
     button(discover,"Apply filters",842,-274,179,42,function() UI:Apply() end,true)
     self.demandStatus=text(discover,"",260,-323,490,12,C.muted)
     self.scanScope=text(discover,"",760,-323,255,12,C.muted,"RIGHT")
@@ -660,6 +659,7 @@ function UI:Build()
         h:SetScript("OnLeave",function() UI:UpdateSortHeaders() end)
         if current.key=="units" then tooltip(h,"Recommended quantity",{"Your budget limits cost. Sales, competition and tracked stock determine the recommended quantity. Larger opportunities require review.","The complete cheap price tier must still be profitable."}) end
         if current.key=="flipScore" then tooltip(h,"Safety score (0-100)",{
+            "Vendor flips have no AH score and appear first in descending score order.",
             "Demand & competition 40p | Margin 25p | Price stability 20p | Sales reliability 15p.",
             "80+ Strong | 65-79 Promising | 40-64 Caution | 0-39 High risk.",
             "Unknown means there is not enough recent sales data. The score is not a guarantee."
@@ -714,7 +714,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.16-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.17-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -724,7 +724,13 @@ function UI:Build()
         if UI.hoverRow then UI:UpdateTradeTooltipMode() end
         elapsed = elapsed + dt
         watchElapsed=watchElapsed+dt
-        if elapsed >= 1 then elapsed = 0; UI:UpdateScanButton() end
+        if elapsed >= 1 then
+            elapsed=0; UI:UpdateScanButton()
+            if UI.vendorDirty and UI.currentTab~="ledger" and not FF:IsScanning()
+                and not UI.hoverRow and not (FF.Buy and FF.Buy.active) then
+                UI.vendorDirty=nil; UI:Refresh(false)
+            end
+        end
         if watchElapsed>=30 then
             watchElapsed=0
             if UI.currentTab=="ledger" then UI:RefreshLedger() end
@@ -879,7 +885,7 @@ function UI:Render()
             row.cells[2]:SetTextColor(unpack(r.overLimit and C.warning or C.text))
             row.reviewButton:SetText(r.overLimit and "Review" or "Buy")
             row.cells[3]:SetText(money(r.cost))
-            row.costEach:SetText(money(r.buy) .. " each")
+            row.costEach:SetText(money(r.buy) .. (r.vendor and r.low~=r.buy and " max" or " each"))
             row.cells[4]:SetText(money(r.sell))
             row.cells[5]:SetText("+" .. money(r.net))
             local score,label,tone=FF.Demand.ScorePresentation(r)
@@ -941,6 +947,13 @@ end
 local itemEvents = CreateFrame("Frame")
 itemEvents:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 itemEvents:SetScript("OnEvent", function(_, event, id, success)
+    if M.vendorPending[id] then
+        M.vendorPending[id]=nil
+        if success and FF.market and FF.market.latest and FF.market.latest.book[id] then UI.vendorDirty=true end
+        if success and UI.ledgerSelected and UI.ledgerSelected.itemID==id and UI.ledgerDetail and UI.ledgerDetail:IsShown() then
+            UI:RefreshLedgerDetail()
+        end
+    end
     if not UI.rows or not success then return end
     for _, row in ipairs(UI.rows) do
         if row.result and row.result.id == id then UI:UpdateRowItem(row, false) end
@@ -1031,7 +1044,7 @@ function UI:RefreshReview()
     end
     local overLimit=p and p.overLimit or (not p and op.overLimit)
     if overLimit then outlook,tone="High quantity risk","warning" end
-    self.reviewMeta:SetText((op.category or "").." | "..outlook)
+    self.reviewMeta:SetText(op.vendor and "VENDOR  |  No AH fee" or ((op.category or "").." | "..outlook))
     self.reviewMeta:SetTextColor(unpack(C[tone] or C.muted))
     self.reviewIcon:SetTexture(icon);self.reviewIconFrame:Show();self.reviewIcon:Show()
     self.reviewStatus:SetText(b.message or "")
@@ -1049,6 +1062,7 @@ function UI:RefreshReview()
         local qty=stack and stack.qty or p.qty
         self.reviewNote:SetText(stack and ("Next buy: "..stack.qty.." for "..money(stack.total)..". Profit assumes whole plan bought. Confirm in WoW.")
             or "Opens WoW's buy panel and fills the verified quantity. You confirm there.")
+        if op.vendor then self.reviewNote:SetText("Sell to an NPC for "..money(p.sell).." each. Confirm the purchase in WoW.") end
         if p.smartLimit then
             local note=(stack and ("Next stack: "..stack.qty.." for "..money(stack.total)..". ") or "").."Recommended: "..p.smartLimit.." units."
             if p.overLimit then note=note.." This plan may sell slowly." else note=note.." Confirm in WoW." end
@@ -1118,7 +1132,7 @@ function UI:RefreshNativeGuard()
         self.nativeName:SetText(M.DisplayName(p.op.name,p.op.id))
         self.nativeQuantity:SetText(p.qty.." units · max "..money(p.cap).." each")
         self.nativeCost:SetText("Exact total: "..money(p.cost))
-        self.nativeProfit:SetText("Estimated profit: +"..money(p.net))
+        self.nativeProfit:SetText((p.op.vendor and "Vendor profit: +" or "Estimated profit: +")..money(p.net))
         self.nativeProfit:SetTextColor(unpack(p.overLimit and C.warning or C.green))
     else
         self.nativeName:SetText(b and b.message and b.message:find("^Bought") and "Purchase completed" or "No verified purchase")
@@ -1359,7 +1373,13 @@ function UI:RefreshLedger()
             row.lot,row.pending,row.group=p,e.pending,g
             row.name:SetText(p.name or ("Item #"..p.itemID))
             row.icon:SetTexture(p.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-            row.date:SetText(g and (date and ("Last buy: "..date("%d %b %H:%M",g.at)) or "") or "Unconfirmed")
+            local route=""
+            if g and g.vendor then
+                local mixed=(g.vendorQty or 0)+(g.vendorSold or 0)<g.qty
+                route=mixed and "AH + VENDOR  |  " or "VENDOR  |  "
+            elseif not g and p.vendorPrice then route="VENDOR  |  " end
+            row.date:SetText(route..(g and (date and ("Last buy: "..date("%d %b %H:%M",g.at)) or "") or "Unconfirmed"))
+            row.date:SetTextColor(unpack(route~="" and C.goldBright or C.muted))
             row.values[2]:SetText(tostring(g and g.qty or p.qty))
             row.values[3]:SetText(money(g and g.cost or p.cost))
             row.values[3]:SetTextColor(unpack(g and g.missing>0 and C.warning or C.text))
@@ -1412,7 +1432,7 @@ function UI:BuildLedgerDetail(parent)
     self.ledgerOverviewLost=tooltipValue(overview,"Lost fees", -238,C.warning)
     self.ledgerOverviewEarned=tooltipValue(overview,"Profit earned", -260,C.green)
     local expected=panel(overview,15,-280,465,78,C.surface,C.gold,"Card")
-    text(expected,"Additional profit if all sell",15,-10,435,14,C.muted)
+    self.expectedTitle=text(expected,"Additional profit if all sell",15,-10,435,14,C.muted)
     self.ledgerOverviewExpected=text(expected,"-",15,-33,225,25,C.green,"LEFT",true)
     self.ledgerOverviewHint=text(expected,"",240,-31,208,13,C.muted)
     self.ledgerOverviewHint:SetWordWrap(true); self.ledgerOverviewHint:SetHeight(38)
@@ -1429,6 +1449,37 @@ function UI:BuildLedgerDetail(parent)
     end)
     self.ledgerOverviewAdd=button(overview,"Add missing purchases",15,-540,222,36,function() UI:ShowAddPurchase() end,true)
     self.ledgerOverviewAdd:Hide()
+    self.vendorSaleButton=button(overview,"Sold to vendor",15,-540,222,36,function()
+        local g=UI:CurrentLedgerGroup()
+        if not g then return end
+        local price=M.VendorPrice(g.itemID)
+        if not price then UI:RefreshLedger(); return end
+        UI.vendorSaleID,UI.vendorUnit=g.itemID,price
+        local n=math.min(FF.Ledger:VendorStock(g),g.vendorQty and g.vendorQty>0 and g.vendorQty or g.remaining)
+        UI.vendorSaleQty:SetText(tostring(n))
+        UI:UpdateVendorTotal()
+        UI.vendorSalePanel:Show()
+    end,true)
+    local vendor=panel(p,10,-92,475,295,C.root,C.gold,"Ornate")
+    self.vendorSalePanel=vendor
+    vendor:SetFrameLevel(p:GetFrameLevel()+22); vendor:EnableMouse(true)
+    text(vendor,"Record vendor sale",15,-15,435,20,C.goldBright)
+    self.vendorSaleQty=edit(vendor,"Number sold",15,-85,140,"1",{"Enter how many units you actually sold to the NPC."})
+    self.vendorSaleTotal=text(vendor,"",172,-94,290,16,C.green)
+    self.vendorSaleMessage=text(vendor,"",15,-143,440,14,C.muted)
+    self.vendorSaleMessage:SetWordWrap(true); self.vendorSaleMessage:SetHeight(60)
+    self.vendorSave=button(vendor,"Confirm sale",15,-222,215,42,function()
+        local g=UI:CurrentLedgerGroup()
+        if not vendor:IsShown() or not g or g.itemID~=UI.vendorSaleID then return end
+        local n=tonumber(UI.vendorSaleQty:GetText())
+        local ok,why=FF.Ledger:RecordVendorSale(g.itemID,n,UI.vendorUnit)
+        if ok then vendor:Hide(); UI:RefreshLedger()
+        else UI.vendorSaleMessage:SetText(why) end
+    end,true)
+    button(vendor,"Cancel",245,-222,215,42,function() vendor:Hide() end)
+    self.vendorSaleQty:SetScript("OnEnterPressed",function(e) e:ClearFocus() end)
+    self.vendorSaleQty:SetScript("OnTextChanged",function() UI:UpdateVendorTotal() end)
+    vendor:Hide()
     self.ledgerDeleteGroup=button(overview,"Delete flip",248,-540,232,36,function() UI:ShowDeleteFlip(true) end)
     overview:Hide()
 
@@ -1746,6 +1797,18 @@ function UI:ShowAddPurchase()
     self.addPurchaseMessage:SetText("Enter what you actually paid for the extra items.")
     self.addPurchasePanel:Show()
 end
+function UI:UpdateVendorTotal()
+    local n=tonumber(self.vendorSaleQty:GetText())
+    local g=self:CurrentLedgerGroup()
+    if g and g.itemID==self.vendorSaleID and n and n>0 and n%1==0 and n<=FF.Ledger:VendorStock(g) then
+        self.vendorSaleTotal:SetText(money(self.vendorUnit*n).." received")
+        self.vendorSaleMessage:SetText("Confirm only after selling to an NPC for "..money(self.vendorUnit).." each. This records the sale in My Flips.")
+        self.vendorSave:Enable()
+    else
+        self.vendorSaleTotal:SetText("-"); self.vendorSave:Disable()
+        self.vendorSaleMessage:SetText("Enter a whole number within your unlisted stock.")
+    end
+end
 function UI:ShowGroupSale()
     self.groupMailInvoice=nil
     local group=self:CurrentLedgerGroup()
@@ -1765,6 +1828,7 @@ function UI:OpenLedgerDetail(p,pending,advanced)
     if self.ledgerDeletePanel then self.ledgerDeletePanel:Hide() end
     if self.addPurchasePanel then self.addPurchasePanel:Hide() end
     if self.groupSalePanel then self.groupSalePanel:Hide() end
+    self.vendorSalePanel:Hide()
     self.ledgerSelected,self.ledgerSelectedPending=p,pending
     self.ledgerAdvanced=advanced==true
     self.editAuction,self.editLot=nil,nil
@@ -1785,6 +1849,7 @@ function UI:RefreshLedgerOverview(g)
     else status=g.owned.qty.." listed  |  "..g.notListed.." not currently listed" end
     if g.status=="Check sales" then status="Sale needs recording" end
     if (g.depositReview or 0)>0 then status=g.depositReview.." lost deposit(s) need review - More options" end
+    if g.vendorSold then status=status.."  |  "..g.vendorSold.." sold to vendor" end
     self.ledgerDetailInfo:SetText(status)
     self.ledgerDetailInfo:SetTextColor(unpack((g.missing>0 or (g.depositReview or 0)>0) and C.warning or C.muted))
     self.ledgerOverviewBought:SetText(tostring(g.qty))
@@ -1816,12 +1881,26 @@ function UI:RefreshLedgerOverview(g)
     self.relistLabel:SetText(w.beforeDeposit and not w.cancelDeposit and "Profit before deposit" or "Profit after relisting")
     self.ledgerOverviewRelist:SetText(w.beforeDeposit and signedMoney(w.profit or w.beforeDeposit) or "-")
     self.ledgerOverviewRelist:SetTextColor(unpack(w.profit~=nil and (w.profit>=0 and C.green or C.warning) or C.muted))
+    local vendorPrice=M.VendorPrice(g.itemID)
+    local free=FF.Ledger:VendorStock(g)
+    local vendorOnly=g.vendor and vendorPrice and free>0 and free==g.remaining and g.vendorQty==free
+    self.expectedTitle:SetText(vendorOnly and "Additional profit at vendor" or "Additional profit if all sell")
+    self.vendorSaleButton:Hide()
+    self.ledgerOverviewSale:SetText(vendorPrice and free>0 and "Record AH sale" or "Record sale")
+    if vendorOnly then
+        self.ledgerDetailInfo:SetText("VENDOR  |  "..free.." ready to sell at "..money(vendorPrice).." each")
+        local profit=vendorPrice*free-g.remainingCost
+        self.ledgerOverviewExpected:SetText(signedMoney(profit))
+        self.ledgerOverviewExpected:SetTextColor(unpack(profit>=0 and C.green or C.warning))
+        self.ledgerOverviewHint:SetText("Total profit: "..signedMoney(g.profit+profit))
+    end
     if g.missing>0 then
         self.ledgerOverviewAdd:SetText("Add "..g.missing.." missing items")
         self.ledgerOverviewAdd:Show()
         self.ledgerDetail:SetHeight(599)
     else
         self.ledgerOverviewAdd:Hide()
+        if vendorPrice and free>0 then self.vendorSaleButton:Show() end
         self.ledgerDetail:SetHeight(599)
     end
     if g.remaining<=0 or g.missing>0 then self.ledgerOverviewSale:Disable() else self.ledgerOverviewSale:Enable() end

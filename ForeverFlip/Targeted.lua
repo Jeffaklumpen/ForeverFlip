@@ -103,8 +103,8 @@ local function metadata(id)
     return cat,icon,name
 end
 
--- Build a fair, bounded queue. Cheap-enough summaries with >=2 listed units
--- are screened. Previously unchecked/oldest checked items are prioritized.
+-- Track existing positions first, then vendor opportunities (including
+-- single units), then ordinary price-gap candidates.
 -- Browse summaries alone never turn into recommendations or history rows.
 function T:BuildQueue(s,results)
     local entries,seen,ambiguous={}, {}, {}
@@ -123,9 +123,11 @@ function T:BuildQueue(s,results)
                     elseif not seen[k.itemID] then
                         seen[k.itemID]=k
                         local tracked=(exposure[k.itemID] or 0)>0
-                        if type(r.totalQuantity)=="number" and r.totalQuantity>=(tracked and 1 or 2)
+                        local payout=M.VendorPrice(k.itemID)
+                        local vendor=payout and type(r.minPrice)=="number" and r.minPrice<payout or false
+                        if type(r.totalQuantity)=="number" and r.totalQuantity>=((tracked or vendor) and 1 or 2)
                             and type(r.minPrice)=="number" and r.minPrice>0 and (tracked or r.minPrice<=s.budget) then
-                            entries[#entries+1]={key=k,id=k.itemID,category=cat,icon=icon,name=name,min=r.minPrice,tracked=tracked}
+                            entries[#entries+1]={key=k,id=k.itemID,category=cat,icon=icon,name=name,min=r.minPrice,tracked=tracked,vendor=vendor}
                         end
                     end
                 end
@@ -137,6 +139,7 @@ function T:BuildQueue(s,results)
     local checked=s.market.targetChecked or {}
     table.sort(queue,function(a,b)
         if a.tracked~=b.tracked then return a.tracked end
+        if a.vendor~=b.vendor then return a.vendor end
         local at,bt=checked[a.id] or 0,checked[b.id] or 0
         if at~=bt then return at<bt end
         local ar=M.Reference(s.market.history[a.id],time())

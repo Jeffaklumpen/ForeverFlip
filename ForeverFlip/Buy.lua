@@ -140,7 +140,7 @@ function B:Start(op,direct)
     self.op=op
     if not op or not house() then self:End("Open the Auction House first."); return false end
     if FF:IsScanning() then self:End("Stop the scan before reviewing a purchase."); return false end
-    if M.IsEquipment(op.category) then self:End("Gear requires manual purchase until exact variants are supported."); return false end
+    if M.IsEquipment(op.category) and not op.vendor then self:End("Gear requires manual purchase until exact variants are supported."); return false end
     if not C_AuctionHouse or not C_AuctionHouse.MakeItemKey or not C_AuctionHouse.SendSearchQuery then
         self:End("Auction searches unavailable."); return false
     end
@@ -172,6 +172,7 @@ local function rows(s)
             r=C.GetItemSearchResultInfo(s.key,i)
             if not r or not keyEquals(r.itemKey,s.key) then return end
             if r.buyoutAmount and r.buyoutAmount>0 then
+                if M.IsEquipment(s.op.category) and not M.IsPlainEquipmentLink(r.itemLink,s.op.id) then return end
                 if type(r.auctionID)~="number" then return end
                 local qty,total,purchaseQty,purchaseCost=M.DetailPrice(r,s.op.id,false)
                 if not qty then return nil end
@@ -190,7 +191,7 @@ local function build(s)
     if not full(s) then return nil,"Live price results are incomplete. Review again." end
     local list=rows(s)
     if not list then return nil,"Incomplete live listings. Try again." end
-    if (FF.settings.minSold or 0)>0 then
+    if not s.op.vendor and (FF.settings.minSold or 0)>0 then
         local d=FF.Demand and FF.Demand:Lookup(s.op.id,s.op.category,FF.marketKey,time())
         if not d or d.daily<FF.settings.minSold then return nil,"Sales data no longer meets your minimum sold/day." end
     end
@@ -214,7 +215,7 @@ local function summary(s,p)
     if s.kind=="item" and not stack then return nil end
     local qty=stack and stack.qty or p.qty
     local cost=stack and stack.total or p.cost
-    local net=(p.sell-math.ceil(p.sell*M.AH_FEE_PCT/100))*qty-cost
+    local net=(p.sell-(s.op.vendor and 0 or math.ceil(p.sell*M.AH_FEE_PCT/100)))*qty-cost
     if net<=0 then return nil end
     return {op=s.op,qty=qty,cost=cost,cap=p.cap,sell=p.sell,net=net,stack=stack,overLimit=p.overLimit}
 end

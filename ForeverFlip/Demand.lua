@@ -227,6 +227,7 @@ function D:Enrich(op,item,key,now)
 end
 -- Stable, easily read labels. Unknown is never mistaken for a score of zero.
 function D.ScorePresentation(op)
+    if op.vendor then return "-","Vendor","goldBright" end
     local v=op.flipScore
     if v==nil then
         if op.overLimit then return "-","High risk","risk" end
@@ -240,6 +241,7 @@ end
 -- Presentation is deliberately independent of the ranking score. The
 -- player should be able to understand a row without knowing the formula.
 function D.Presentation(op)
+    if op.vendor then return "Instant NPC sale","goldBright","No AH demand required." end
     local d=op.demand
     if not d then
         local state=op.demandState

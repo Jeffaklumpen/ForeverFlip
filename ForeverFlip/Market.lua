@@ -425,6 +425,47 @@ function M.Activity(history, now)
     return n * 3600 / secs, n * 86400 / secs, samples, secs
 end
 
+-- GetItemInfo's eleventh return is the merchant payout per unit.
+-- Unknown or unsellable items never produce a vendor quote.
+M.vendorPending={}
+function M.VendorPrice(id)
+    local getter=(C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not getter then return end
+    local ok,name,_,_,_,_,_,_,stack,_,_,price=pcall(getter,id)
+    if not ok then return end
+    if not name then
+        if not M.vendorPending[id] and C_Item and C_Item.RequestLoadItemDataByID then
+            M.vendorPending[id]=true
+            pcall(C_Item.RequestLoadItemDataByID,id)
+        end
+        return
+    end
+    M.vendorPending[id]=nil
+    if type(price)=="number" and price>0 and price%1==0 then return price,stack end
+end
+
+-- Merchant sales need no competing tier. Stop at the last profitable
+-- price, even when only part of its supply fits the budget.
+function M.VendorOffer(id,item,prices,cap,minimum,at)
+    if not prices[1] or prices[1]>cap then return end
+    local sell,stack=M.VendorPrice(id)
+    if not sell or sell<=prices[1] then return end
+    local qty,cost,ceiling=0,0,nil
+    for _,unit in ipairs(prices) do
+        if unit>=sell then break end
+        local n=math.min(item.levels[unit],math.floor((cap-cost)/unit))
+        if n<1 then break end
+        if stack==1 or M.IsEquipment(M.Category(item)) then n=1 end
+        qty,cost,ceiling=qty+n,cost+n*unit,unit
+        if stack==1 or M.IsEquipment(M.Category(item)) then break end
+    end
+    local net=qty*sell-cost
+    if qty==0 or net<=0 or net<minimum then return end
+    return {id=id,name=M.DisplayName(item.name,id),icon=item.icon,category=M.Category(item),
+        quality=item.quality,vendor=true,sell=sell,units=qty,buy=ceiling,low=prices[1],
+        cost=cost,net=net,roi=100*net/cost,observedAt=item.observedAt or at}
+end
+
 -- Buy the entire cheapest tier; never pretend a single stack removes a bigger wall.
 -- Reference price is capped at the next visible price less 1 copper, and by
 -- historical median of previous cheapest prices when 3+ samples exist.
@@ -443,7 +484,10 @@ function M.Find(market, settings, money)
     for id, item in pairs(latest.book) do
         local category = M.Category(item)
         local prices = not item.hasOwn and M.Selected(settings, category) and M.Prices(item) or {}
-        if #prices >= 2 then
+        local vendor=M.VendorOffer(id,item,prices,cap,settings.minProfit or 1000,latest.at)
+        if vendor then
+            results[#results+1]=vendor
+        elseif #prices >= 2 then
             local low, nextPrice = prices[1], prices[2]
             local qty = item.levels[low]
             local cost = qty * low
@@ -514,6 +558,10 @@ M.SORT_KEYS = { name=true, units=true, cost=true, sell=true, net=true, roi=true,
 function M.Sort(results, key, ascending)
     if not M.SORT_KEYS[key] then key = "net" end
     table.sort(results, function(a, b)
+        if key=="flipScore" and (not not a.vendor)~=(not not b.vendor) then
+            if ascending then return not a.vendor end
+            return not not a.vendor
+        end
         local av, bv = a[key], b[key]
         if key == "name" then av, bv = av:lower(), bv:lower() end
         if av == bv then

@@ -43,6 +43,34 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
     end
     if observation.available==0 then return fail("No buyable stock remains at the scan price.") end
     table.sort(prices)
+    if op.vendor then
+        local sell=M.VendorPrice(op.id)
+        if not sell or sell~=op.sell then return fail("Vendor price unavailable or changed. Scan again.") end
+        local qty,cost,cap,stacks=0,0,nil,{}
+        for _,unit in ipairs(prices) do
+            local t=tiers[unit]
+            if unit>op.buy or unit>=sell or t.own>0 or qty>=op.units then break end
+            if #t.stacks>0 then
+                -- WoW confirms a single item auction at a time.
+                table.sort(t.stacks,function(x,y) return x.id<y.id end)
+                local stack=t.stacks[1]
+                if stack.qty<=op.units and stack.total<=budget then
+                    stacks[1]=stack
+                    qty,cost,cap=stack.qty,stack.total,unit
+                end
+                break
+            end
+            local take=math.min(t.qty,op.units-qty,math.floor((budget-cost)/unit))
+            if take<=0 then break end
+            qty,cost,cap=qty+take,cost+take*unit,unit
+        end
+        local net=qty*sell-cost
+        if qty==0 or net<=0 or net<(settings.minProfit or 1000) then
+            return fail("Live vendor profit is below your minimum or exceeds your budget.")
+        end
+        return {vendor=true,qty=qty,cost=cost,cap=cap,sell=sell,net=net,roi=100*net/cost,
+            proceeds=qty*sell,stacks=stacks},nil,observation
+    end
     local demand,held
     local smart=FF.Demand and FF.Demand.QuantityLimit
     if smart then
@@ -173,7 +201,7 @@ function L:DeleteLots(ids,groupItemID)
                 imported=imported and a.status=="Reconciled",removedAt=removedAt}
         end
         for _,sale in ipairs(p.sales or {}) do
-            if sale.manual and positive(sale.qty) then
+            if sale.manual and sale.source~="vendor" and positive(sale.qty) then
                 d.ignoredManualSales[#d.ignoredManualSales+1]={name=p.name,qty=sale.qty,net=sale.net,at=sale.at}
             end
         end
@@ -207,6 +235,7 @@ function L:Begin(op,qty,cost,kind,auctionID)
     local id=d.nextID
     d.nextID=id+1
     d.pending[id]={id=id,itemID=op.id,name=op.name,icon=op.icon,qty=qty,cost=cost,
+        vendorPrice=op.vendor and op.sell or nil,
         kind=kind,auctionID=auctionID,at=time(),status="Awaiting confirmation"}
     return id
 end
@@ -495,7 +524,7 @@ function L:SyncOwned(authoritative)
         end
     end
     d.owned={at=time(),rows=owned,marketKey=FF.marketKey}
-    -- Match by item ID, oldest purchased stock first. Never allocate more
+    -- Match by item ID, preferring AH purchases, oldest first. Never allocate more
     -- than the recorded remaining stock, or arbitrarily split one auction
     -- between purchase lots. If extra native stock exists, show it separately.
     for id,items in pairs(byItem) do
@@ -506,6 +535,10 @@ function L:SyncOwned(authoritative)
                 lots[#lots+1]=p; capacity=capacity+self:AvailableToLink(p)
             end
         end
+        table.sort(lots,function(a,b)
+            if (a.vendorPrice~=nil)~=(b.vendorPrice~=nil) then return a.vendorPrice==nil end
+            return a.id<b.id
+        end)
         for _,r in ipairs(items) do if not self:FindAuction(r.auctionID) then unlinked=unlinked+r.quantity end end
         if unlinked<=capacity then
             table.sort(items,function(a,b) return a.auctionID<b.auctionID end)
@@ -586,6 +619,12 @@ function L:Groups()
         end
         g.explicitListing=g.explicitListing or p.explicitListing or false
         g.lots[#g.lots+1]=p
+        for _,sale in ipairs(p.sales or {}) do
+            if sale.source=="vendor" then g.vendorSold=(g.vendorSold or 0)+sale.qty end
+        end
+        if p.vendorPrice then
+            g.vendorQty=(g.vendorQty or 0)+self:AvailableToLink(p)
+        end
         g.qty=g.qty+p.qty; g.cost=g.cost+p.cost; g.sold=g.sold+(p.soldQty or 0)
         g.proceeds=g.proceeds+(p.proceeds or 0); g.profit=g.profit+self:Realized(p)
         g.lostFees=g.lostFees+(p.lostFees or 0)
@@ -597,6 +636,7 @@ function L:Groups()
         g.remainingCost=g.remainingCost+p.cost-math.floor(p.cost*(p.soldQty or 0)/p.qty)
     end
     for _,g in ipairs(list) do
+        g.vendor=(g.vendorQty or 0)>0 or (g.vendorSold or 0)>0
         g.owned=self:OwnedSummary(g.itemID,byAuction,g.explicitListing)
         g.missing=math.max(0,g.owned.qty-g.remaining)
         g.notListed=g.owned.known and math.max(0,g.remaining-g.owned.qty) or nil
@@ -616,6 +656,7 @@ function L:Groups()
                 if st=="Cancelled" or st=="Expired" or st=="Returned (manual)" then returned=true end
             end
             if check then g.status="Check sales"
+            elseif g.vendorQty and g.vendorQty>0 and g.owned.qty==0 and g.vendorQty==g.remaining then g.status="Sell to vendor"
             elseif g.remaining>0 and g.owned.qty==0 then
                 if listed then g.status="Check listings"
                 elseif returned then g.status="Returned" end
@@ -627,6 +668,38 @@ function L:Groups()
 end
 function L:GroupByID(itemID)
     for _,g in ipairs(self:Groups()) do if g.itemID==itemID then return g end end
+end
+
+-- Only allocate unlisted stock. Prefer explicitly marked vendor buys
+-- when the same item was also purchased for AH resale.
+function L:VendorStock(g)
+    local free=0
+    for _,p in ipairs(g.lots) do free=free+self:AvailableToLink(p) end
+    return math.max(0,math.min(free,g.remaining-g.owned.qty))
+end
+function L:RecordVendorSale(id,qty,price)
+    local g=self:GroupByID(id)
+    if not g or not positive(qty) or qty>self:VendorStock(g) then
+        return false,"Check the quantity. Only unlisted stock can be sold to a vendor."
+    end
+    if not positive(price) or price~=M.VendorPrice(id) then return false,"Vendor price changed. Reopen this sale." end
+    return self:SaveManual(id,nil,function()
+        local remaining=qty
+        for pass=1,2 do
+            for i=#g.lots,1,-1 do
+                local p=g.lots[i]
+                if (p.vendorPrice~=nil)==(pass==1) then
+                    local n=math.min(remaining,self:AvailableToLink(p))
+                    if n>0 then
+                        self:RecordSale(p,n,n*price,0)
+                        p.sales[#p.sales].source="vendor"
+                        remaining=remaining-n
+                        if remaining==0 then return true end
+                    end
+                end
+            end
+        end
+    end)
 end
 
 -- The simple sale form works on an item, not an individual purchase lot.
@@ -672,11 +745,12 @@ function L:GroupSalePlan(itemID,qty)
                 if (a.status=="Listed" or a.status=="Unknown - verify") and not live[a.id] and snapshot.at>=(a.at or 0) then take(p,a,a.qty) end
             end
         end
-        for i=#g.lots,1,-1 do
-            local p=g.lots[i]
-            -- Unlinked stock is eligible only because the player explicitly
-            -- confirms a real sale; the overall owned quantity remains a cap.
-            take(p,nil,self:AvailableToLink(p))
+        -- Explicit AH sales draw from AH purchases before vendor stock.
+        for pass=1,2 do
+            for i=#g.lots,1,-1 do
+                local p=g.lots[i]
+                if (p.vendorPrice~=nil)==(pass==2) then take(p,nil,self:AvailableToLink(p)) end
+            end
         end
     end
     if remaining>0 then return nil,"Could not match these units. Check the listing details in More options." end

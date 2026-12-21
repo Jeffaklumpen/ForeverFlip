@@ -456,3 +456,37 @@ assert(#ledger:Candidates(before.lots[1],linked)==0)
 assert(not ledger:ChooseListing(before.lots[1],{id=450,itemID=fish,qty=6,buyout=24000,marketKey=FF.marketKey,replaceID=451}))
 assert(ledger:FindAuction(451))
 print("Own cheaper auction, fee calculation and partial-sale replacement guards passed")
+
+-- Route replaces the scan count. A vendor sale requires explicit confirmation.
+FF.character={}; FF.market=M.NewMarket()
+FF.settings.categories={["Trade Goods"]=true}
+FF.settings.minProfit=1; FF.settings.minSold=0; FF.settings.maxSpend=99999
+FF.settings.sortKey="flipScore"; FF.settings.sortAscending=false
+C_Item.GetItemInfo=function(id)
+    if id==12 then return "Stone",nil,nil,nil,nil,nil,nil,20,nil,nil,150 end
+end
+local mixed={}
+M.Add(mixed,12,"Stone",3,300,1,"Trade Goods")
+M.Add(mixed,1,"Copper",1,100,1,"Trade Goods")
+M.Add(mixed,1,"Copper",3,600,1,"Trade Goods")
+now=now+1;M.Record(FF.market,mixed,now,"all")
+U:SwitchTab("discover"); U:Refresh(true)
+assert(U.rows[1].detail:GetText()=="VENDOR  |  Trade Goods")
+assert(U.rows[2].detail:GetText()=="AH  |  Trade Goods")
+U.rows[1]:Run("OnEnter")
+assert(U.tradeTooltip.itemMeta:GetText():find("VENDOR") and U.tradeTooltip.net:GetText()=="+1s 50c")
+U.rows[1]:Run("OnLeave")
+local vlot=ledger:ConfirmedPurchase(U.results[1],3,300,"commodity")
+U:SwitchTab("ledger")
+assert(U.ledgerRows[1].date:GetText():find("VENDOR"))
+U.ledgerRows[1]:Run("OnClick")
+assert(U.vendorSaleButton:IsShown() and U.ledgerOverviewExpected:GetText()=="+1s 50c")
+U.vendorSaleButton:Run("OnClick")
+assert(U.vendorSaleQty:GetText()=="3" and vlot.soldQty==0)
+U.vendorSaleQty:SetText("2"); U.vendorSaleQty:Run("OnTextChanged")
+assert(U.vendorSaleTotal:GetText()=="3s received")
+U.vendorSave:Run("OnClick")
+assert(vlot.soldQty==2 and ledger:Realized(vlot)==100 and not U.vendorSalePanel:IsShown())
+U.vendorSaleButton:Run("OnClick"); U.vendorSave:Run("OnClick")
+assert(ledger:Realized(vlot)==150 and not U.vendorSaleButton:IsShown())
+print("Vendor and AH route labels, expected and realized NPC profit passed")

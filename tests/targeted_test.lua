@@ -132,3 +132,15 @@ T:Finish(true)
 assert(market.latest.book[2].hasOwn and market.watch[2].low==300)
 assert(#M.Find(market,{maxSpend=100000,minProfit=1},100000)==0)
 print("Tracked item priority, over-budget watch checks, own-auction quote retention and buy exclusion passed")
+-- Even a single auction can be a vendor opportunity.
+FF.Ledger=nil
+C_Item.GetItemInfo=function(id)
+    if id==1 then return "Ore",nil,nil,nil,nil,nil,nil,20,nil,nil,180 end
+end
+local targeted={categories={["Trade Goods"]=true,Consumables=true},market=market,budget=150}
+local single={{itemKey=keys[1],minPrice=100,totalQuantity=1},{itemKey=keys[2],minPrice=90,totalQuantity=1}}
+local candidates=T:BuildQueue(targeted,single)
+assert(#candidates==1 and candidates[1].vendor and candidates[1].id==1)
+single[1].minPrice=180; targeted.budget=200
+assert(#T:BuildQueue(targeted,single)==0)
+print("Single-unit targeted vendor screening passed")

@@ -328,7 +328,7 @@ function Mail:AutoRecordSales()
                             end
                         end
                         for _,s in ipairs(p.sales or {}) do
-                            if s.manual and s.qty==r.qty and s.net==r.net
+                            if s.manual and s.source~="vendor" and s.qty==r.qty and s.net==r.net
                                 and s.at and s.at>=r.arrived-120 then blocked=true end
                         end
                     end

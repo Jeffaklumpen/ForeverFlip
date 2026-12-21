@@ -286,3 +286,87 @@ local third=buyFish()
 L:RecoverPending()
 assert(L:DB().pending[third].status=="Unconfirmed - verify manually")
 print("Commodity request recovery, unrelated events, failure and late confirmations passed")
+
+-- Vendor flips do not need a resale tier, local history or demand data.
+FF.character={}
+local payout=150
+C_Item.GetItemInfo=function(id)
+    if id==1 and payout then return "Copper",nil,nil,nil,nil,nil,nil,20,nil,nil,payout end
+end
+local vmarket=M.NewMarket()
+local vbook={}
+M.Add(vbook,1,"Copper",6,600,1,"Trade Goods")
+M.Add(vbook,2,"Unknown",1,100,1,"Trade Goods")
+M.Record(vmarket,vbook,time(),"all")
+local vs={minSold=99999,minProfit=100,maxSpend=600}
+local offers=M.Find(vmarket,vs,600)
+assert(#offers==1 and offers[1].vendor and offers[1].net==300 and offers[1].sell==150)
+local vop=offers[1]
+assert(#M.Find(vmarket,vs,199)==0)
+assert(M.Find(vmarket,vs,200)[1].units==2)
+vbook[1].hasOwn=true
+assert(#M.Find(vmarket,vs,600)==0)
+vbook[1].hasOwn=nil
+local levels={{qty=6,total=600}}
+assert(not T.Plan(vop,{{qty=6,total=600,own=true}},vs,600))
+payout=0
+assert(not T.Plan(vop,levels,vs,600))
+assert(#M.Find(vmarket,vs,600)==0)
+payout=145
+assert(not T.Plan(vop,levels,vs,600))
+payout=150
+local plan=T.Plan(vop,levels,vs,600,30)
+assert(plan.qty==6 and plan.net==300 and plan.proceeds==900 and not plan.overLimit)
+local one=T.Plan(vop,{{id=54,qty=6,total=600,purchaseQty=1,purchaseCost=100}},{minProfit=50,maxSpend=600},600)
+assert(one.qty==1 and one.net==50 and one.stacks[1].id==54)
+-- Actual native handoff and server success preserve the route in My Flips.
+FF.settings=vs
+B.commodityRequest=nil
+liveQty=6;nextPrice=200;dialogVisible=false;mode="commodity"
+AuctionHouseFrame.BuyDialog.itemID=1;AuctionHouseFrame.BuyDialog.quantity=6
+assert(B:Start(vop))
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(B.active.plan.net==300)
+handoff()
+assert(B.nativeSummary.net==300)
+dialogVisible=true
+event("COMMODITY_PRICE_UPDATED",100,600)
+assert(B.active.quote)
+B:ObserveCommodityConfirm(1,6)
+event("COMMODITY_PURCHASED",1,6)
+local vendorLot=L:DB().lots[1]
+assert(vendorLot.vendorPrice==150 and L:Realized(vendorLot)==0 and protectedCalls==0)
+assert(L:RecordVendorSale(1,2,150))
+assert(vendorLot.soldQty==2 and vendorLot.proceeds==300 and L:Realized(vendorLot)==100)
+assert(vendorLot.sales[1].source=="vendor" and vendorLot.lostFees==0)
+assert(not L:RecordVendorSale(1,5,150))
+assert(L:UndoManual(1) and L:Remaining(vendorLot)==6)
+assert(L:Link(vendorLot,{auctionID=77,itemKey=key,quantity=2,status=0,buyoutAmount=500}))
+assert(not L:RecordVendorSale(1,5,150))
+assert(L:RecordVendorSale(1,4,150))
+assert(L:Realized(vendorLot)==200 and L:Remaining(vendorLot)==2)
+assert(not L:RecordVendorSale(1,1,150))
+print("Vendor discovery, budget, native purchase, partial sales, fees, undo and listed-stock guards passed")
+-- Mixed destinations: link the AH lot even if the vendor lot is older.
+FF.character={}
+local npc=L:ConfirmedPurchase(vop,3,300,"commodity")
+local ah=L:ConfirmedPurchase(op,3,240,"commodity")
+C_AuctionHouse.GetOwnedAuctions=function()
+    return {{auctionID=1001,itemKey=key,quantity=3,buyoutAmount=210,status=0}}
+end
+assert(L:SyncOwned(true) and L:FindAuction(1001)==ah)
+assert(L:RecordVendorSale(1,3,150))
+assert(npc.soldQty==3 and ah.soldQty==0 and L:GroupByID(1).profit==150)
+assert(not L:RecordVendorSale(1,1,150))
+assert(L:UndoManual(1) and L:FindAuction(1001)==ah)
+-- Multiple profitable vendor tiers, budget-limited. Never buy at break-even.
+local many={}
+M.Add(many,1,"Copper",2,200,1,"Trade Goods")
+M.Add(many,1,"Copper",5,600,1,"Trade Goods")
+M.Add(many,1,"Copper",20,3000,1,"Trade Goods")
+local result=M.VendorOffer(1,many[1],M.Prices(many[1]),445,1,time())
+assert(result.units==4 and result.buy==120 and result.cost==440 and result.net==160)
+local live=T.Plan(result,{{qty=2,total=200},{qty=5,total=600},{qty=20,total=3000}},vs,445)
+assert(live.qty==4 and live.cost==440 and live.net==160)
+assert(not T.Plan(result,{{qty=20,total=3000}},vs,445))
+print("Mixed AH and vendor stock, live tier limits and break-even guards passed")
