@@ -282,6 +282,20 @@ assert(#L:DB().lots==2 and L:Stats().pending==0)
 buyFish()
 event("COMMODITY_PURCHASE_FAILED")
 assert(#L:DB().lots==2 and L:Stats().pending==0)
+do
+    local old=C_AuctionHouse.GetOwnedAuctions
+    local delayed=buyFish()
+    clock=clock+9; B:CheckPending()
+    C_AuctionHouse.GetOwnedAuctions=function()
+        return {{auctionID=77777,itemKey={itemID=fish.id},quantity=6,buyoutAmount=500,status=0}}
+    end
+    -- Close prior lots to leave only this purchase available for the listing.
+    for _,p in ipairs(L:DB().lots) do assert(L:RecordSale(p,p.qty,2000,0)) end
+    assert(L:SyncOwned(true) and L:DB().pending[delayed])
+    event("COMMODITY_PURCHASED",fish.id,6)
+    assert(not L:DB().pending[delayed] and L:FindAuction(77777).id==delayed)
+    C_AuctionHouse.GetOwnedAuctions=old
+end
 local third=buyFish()
 L:RecoverPending()
 assert(L:DB().pending[third].status=="Unconfirmed - verify manually")

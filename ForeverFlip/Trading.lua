@@ -285,6 +285,51 @@ function L:LiveListing(choice)
             and r.quantity==choice.qty and r.buyoutAmount==choice.buyout then return r end
     end
 end
+-- A listing can corroborate the quantity but never the original purchase cost.
+-- Offer a link only when there is a single unallocated match on this market.
+function L:PendingListing(p)
+    local d=self:DB()
+    local snap=d and d.owned
+    if not p or not snap or d.pending[p.id]~=p or p.status=="Awaiting confirmation"
+        or snap.marketKey~=FF.marketKey or not FF.marketKey or not snap.at or not p.at or snap.at<p.at then return end
+    for _,other in pairs(d.pending) do
+        if other~=p and other.itemID==p.itemID and other.qty==p.qty then return end
+    end
+    local match
+    for _,r in ipairs(snap.rows) do
+        if r.itemID==p.itemID and r.qty==p.qty and positive(r.buyout) and (r.seenAt or snap.at)>=p.at
+            and not self:IsIgnoredAuction(r.id) and not self:FindAuction(r.id) then
+            if match then return end
+            match={id=r.id,itemID=r.itemID,qty=r.qty,buyout=r.buyout,marketKey=snap.marketKey}
+        end
+    end
+    return match
+end
+
+function L:VerifyPending(p,choice)
+    local d=self:DB()
+    if not d or not p or d.pending[p.id]~=p or p.status=="Awaiting confirmation" then return end
+    local row
+    if choice then
+        local match=self:PendingListing(p)
+        if not match or match.id~=choice.id or match.buyout~=choice.buyout then return end
+        row=self:LiveListing(match)
+        if not row then return end
+    end
+    local status=p.status
+    local lot=self:Confirm(p.id)
+    if row and not self:Link(lot,row) then
+        table.remove(d.lots,1)
+        p.status=status
+        d.pending[p.id]=p
+        return
+    end
+    lot.manualConfirmation=true
+    if row then lot.explicitListing=true end
+    self:SyncOwned(false)
+    return lot
+end
+
 function L:AddManualPurchase(op,qty,cost,choice)
     local row
     if choice then

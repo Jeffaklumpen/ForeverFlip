@@ -696,3 +696,39 @@ assert(#U.results==0 and reviewBook[1].levels[100]==2)
 now=now+1;M.Record(FF.market,reviewBook,now,"all");U:Refresh(true)
 assert(U.results[1].units==2)
 print("Profit periods, fees, minimize, sales rates, live review and quantity filter passed")
+
+-- A relisted commodity can be visible even when the buy event was missed.
+do
+    FF.character={}
+    U:SwitchTab("ledger")
+    local op={id=12808,name="Essence of Undeath"}
+    local id=ledger:Begin(op,13,39000,"commodity")
+    local pending=ledger:DB().pending[id]
+    local row={auctionID=9191,itemKey={itemID=op.id},quantity=13,status=0,buyoutAmount=5626}
+    owned={row}
+    assert(ledger:SyncOwned(true) and not ledger:PendingListing(pending))
+    ledger:Fail(id,true)
+    local duplicate=ledger:Begin(op,13,40000,"commodity")
+    assert(not ledger:PendingListing(pending))
+    ledger:Fail(duplicate,false)
+    owned[2]={auctionID=9192,itemKey=row.itemKey,quantity=13,status=0,buyoutAmount=5626}
+    assert(ledger:SyncOwned(true) and not ledger:PendingListing(pending))
+    owned[2]=nil
+    assert(ledger:SyncOwned(true))
+    U:RefreshLedger()
+    local r=U.ledgerRows[1]
+    assert(r.values[5]:GetText()=="13" and r.values[6]:GetText()=="56s 26c")
+    assert(r.values[9]:GetText()=="Verify purchase" and not ledger:GroupByID(op.id))
+    r:Run("OnClick")
+    assert(U.pendingConfirm:GetText()=="Confirm purchase & link")
+    row.buyoutAmount=5627
+    U.pendingConfirm:Run("OnClick")
+    assert(ledger:DB().pending[id]==pending and not ledger:FindAuction(9191))
+    assert(U.pendingHint:GetText():find("56s 27c"))
+    U.pendingConfirm:Run("OnClick")
+    local lot,auction=ledger:FindAuction(9191)
+    assert(lot==pending and lot.cost==39000 and lot.qty==13 and auction.buyout==5627*13)
+    assert(ledger:Stats().pending==0 and not ledger:Confirm(id) and #ledger:DB().lots==1)
+    assert(U.ledgerOverviewListed:GetText()=="13" and not U.pendingBody:IsShown())
+    print("Pending purchase, duplicate listings, repricing and exact listing link passed")
+end

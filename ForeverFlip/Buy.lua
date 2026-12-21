@@ -121,7 +121,7 @@ function B:CheckPending()
         local d=L:DB()
         if d and d.pending[q.pending] then
             L:Fail(q.pending,true)
-            if FF.Print then FF:Print("Purchase unconfirmed. Verify your mail, then check My Flips.") end
+            if FF.Print then FF:Print("Purchase not confirmed. Check delivery and total paid, then click the purchase in My Flips.") end
             notify()
         end
     end
@@ -527,6 +527,8 @@ frame:SetScript("OnEvent",function(_,event,a,b)
             -- A late response after manual confirmation/discard must not
             -- create another lot. Consume only the original request ID.
             local lot=L:Confirm(q.pending)
+            -- A listing refresh may have arrived before the purchase event.
+            if lot and q.warned then L:SyncOwned(false) end
             if s and s.op.id==a then B:End(lot and ("Bought "..b.." units. Saved in My Flips.") or "Purchase confirmed.")
             else notify() end
             return

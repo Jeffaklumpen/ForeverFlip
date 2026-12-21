@@ -743,7 +743,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.8.5-alpha",29,-810,260,14,C.muted)
+    text(f,"0.8.6-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:BuildProfit(f)
@@ -1537,6 +1537,7 @@ function UI:RenderLedgerRows()
         local e=list[first+i]
         if e then
             local p,g=e.p,e.group
+            local match=e.pending and FF.Ledger:PendingListing(p)
             row.lot,row.pending,row.group=p,e.pending,g
             row.name:SetText(p.name or ("Item #"..p.itemID))
             row.icon:SetTexture(p.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
@@ -1545,13 +1546,17 @@ function UI:RenderLedgerRows()
                 local mixed=(g.vendorQty or 0)+(g.vendorSold or 0)<g.qty
                 route=mixed and "AH + VENDOR  |  " or "VENDOR  |  "
             elseif not g and p.vendorPrice then route="VENDOR  |  " end
-            row.date:SetText(route..(g and (date and ("Last buy: "..date("%d %b %H:%M",g.at)) or "") or "Unconfirmed"))
+            row.date:SetText(route..(g and (date and ("Last buy: "..date("%d %b %H:%M",g.at)) or "") or (match and "Listing found | Click to verify" or "Purchase pending")))
             row.date:SetTextColor(unpack(route~="" and C.goldBright or C.muted))
             row.values[2]:SetText(tostring(g and g.qty or p.qty))
             row.values[3]:SetText(money(g and g.cost or p.cost))
             row.values[3]:SetTextColor(unpack(g and g.missing>0 and C.warning or C.text))
             row.values[4]:SetText(g and tostring(g.sold+(g.awaiting or 0)) or "-")
             local owned=g and g.owned
+            if match then
+                local unit=match.buyout/match.qty
+                owned={known=true,qty=match.qty,min=unit,max=unit}
+            end
             row.values[5]:SetText(owned and owned.known and tostring(owned.qty) or "-")
             local price="-"
             if owned and owned.min then
@@ -1564,7 +1569,7 @@ function UI:RenderLedgerRows()
             row.values[8]:SetText(g and signedMoney(g.profit) or "-")
             local watch=g and g.watch
             local watchStatus=g and g.status=="Listed" and watch and (watch.fresh or watch.needsScan)
-            row.values[9]:SetText(watchStatus and watch.label or (g and g.status or p.status))
+            row.values[9]:SetText(watchStatus and watch.label or (g and g.status or (match and "Verify purchase" or p.status)))
             row.values[8]:SetTextColor(unpack(g and g.profit>=0 and C.green or C.text))
             row.values[9]:SetTextColor(unpack((g and g.missing>0 or watchStatus and watch.warning) and C.warning or (watchStatus and watch.label=="At market price" and C.green or C.text)))
             row:Show()
@@ -1895,14 +1900,20 @@ function UI:BuildLedgerDetail(parent)
     button(sale,"Cancel",245,-250,215,42,function() sale:Hide() end)
     sale:Hide()
     self.pendingBody=CreateFrame("Frame",nil,p); self.pendingBody:SetAllPoints(p)
-    text(self.pendingBody,"This request has no matching server confirmation.",15,-145,450,16,C.goldBright)
-    text(self.pendingBody,"Check your inventory, mailbox and gold before resolving it.",15,-176,450,14,C.muted)
-    button(self.pendingBody,"I verified the purchase",15,-230,220,36,function()
-        local d=FF.Ledger:DB(); local lot=UI.ledgerSelected
-        if lot and d.pending[lot.id] and lot.status~="Awaiting confirmation" then
-            local p=FF.Ledger:Confirm(lot.id); if p then p.manualConfirmation=true; FF.Ledger:SyncOwned(false); UI:OpenLedgerDetail(p,false) end
-            UI:RefreshLedger()
-        else UI.ledgerDetailMessage:SetText("Wait for the purchase response first.") end
+    self.pendingHint=text(self.pendingBody,"",15,-145,465,16,C.goldBright)
+    text(self.pendingBody,"Check the quantity and total paid before confirming.",15,-176,465,14,C.muted)
+    self.pendingConfirm=button(self.pendingBody,"I verified the purchase",15,-230,220,36,function()
+        local lot=UI.ledgerSelected
+        if not UI.ledgerSelectedPending or not lot then return end
+        if lot.status=="Awaiting confirmation" then UI.ledgerDetailMessage:SetText("Wait for the purchase response first."); return end
+        local verified=FF.Ledger:VerifyPending(lot,UI.pendingChoice)
+        if verified then
+            UI:OpenLedgerDetail(verified,false)
+        else
+            FF.Ledger:SyncOwned(true)
+            UI.ledgerDetailMessage:SetText("Listing changed. Check the details again before confirming.")
+        end
+        UI:RefreshLedger()
     end,true)
     button(self.pendingBody,"Discard request",245,-230,220,36,function()
         local lot=UI.ledgerSelected
@@ -2098,8 +2109,18 @@ function UI:RefreshLedgerDetail()
     self.ledgerDetailName:SetText(p.name or "")
     local group=self:CurrentLedgerGroup()
     if self.ledgerSelectedPending then
-        self.ledgerDetail:SetHeight(385)
-        self.ledgerDetailInfo:SetText(p.qty.." bought for "..money(p.cost))
+        local db=l:DB()
+        if not db or db.pending[p.id]~=p then
+            if p.auctions then self:OpenLedgerDetail(p,false) else self.ledgerDetail:Hide() end
+            return
+        end
+        self.pendingChoice=l:PendingListing(p)
+        local match=self.pendingChoice
+        self.pendingHint:SetText(match and ("Listing found: "..match.qty.." at "..money(math.floor(match.buyout/match.qty)).." each")
+            or "WoW has not confirmed this purchase.")
+        self.pendingConfirm:SetText(match and "Confirm purchase & link" or "I verified the purchase")
+        self.ledgerDetail:SetHeight(305)
+        self.ledgerDetailInfo:SetText("Purchase: "..p.qty.." for "..money(p.cost).." total")
         self.ledgerDetailInfo:SetTextColor(unpack(C.muted))
         self.ledgerDetailMessage:Show()
         self.pendingBody:Show(); self.ledgerDetailBody:Hide(); self.ledgerOverview:Hide(); return

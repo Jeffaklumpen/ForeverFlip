@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.8.5-alpha** uses one market download for daily data. Only Full Scans supply hourly observations.
+**Version 0.8.6-alpha** shows matching listings for purchases awaiting manual verification.
 
 - **Minimize** returns to the underlying game window. Click the small **ForeverFlip** button at the top to resume.
 - **Max quantity** hides AH and vendor plans above your limit. Zero or blank disables the filter. Review rechecks complete live listings and updates or removes the row until a new full scan. Incomplete searches leave the row intact.
@@ -39,7 +39,7 @@ Open Auctions and refresh listings after upgrading to replace cached prices. The
 
 For an existing purchase, open **My Flips → More options**. Choose the purchase if there is more than one, then open **Manage listing**. Use **Next auction** to switch between linked auctions. **Next listing** cycles through active candidates by auction ID, quantity, unit price and total. **Link listing** adds a link, **Use listing** confirms an existing link and **Replace link** replaces an unsold link. Only linked auctions contribute to that item's tracked price once a listing is explicitly chosen. These controls do not post, cancel or reprice anything in WoW.
 
-If a purchase is missing, check **My Flips** for an unconfirmed request first. Verify delivery and cost before confirming. For a missing first purchase, open Auctions, **Refresh listings**, then **Add purchase**. Cycle through individual untracked listings with **Next listing** or enter the item ID. Verify the name and quantity, then enter the original total paid including units such as `1g 5s`. Owned quantities are suggestions only. If a purchase already exists, use its **More options** menu instead.
+If a purchase is missing, check **My Flips** for an unconfirmed request first. Use **Refresh listings** at the AH. If one unlinked listing matches the item and quantity, click **Verify purchase**, check the original total paid and the listing price, then choose **Confirm purchase & link**. A listing does not prove a purchase. If no match is shown, verify delivery and cost before choosing **I verified the purchase**. For a missing first purchase, open Auctions, **Refresh listings**, then **Add purchase**. Cycle through individual untracked listings with **Next listing** or enter the item ID. Verify the name and quantity, then enter the original total paid including units such as `1g 5s`. Owned quantities are suggestions only. If a purchase already exists, use its **More options** menu instead.
 
 
 ## My Flips
