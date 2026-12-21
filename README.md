@@ -2,7 +2,7 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.8.3-alpha** uses Full Scan observations alongside hourly and daily API counts. Personal sales are excluded from these local counts.
+**Version 0.8.4-alpha** uses Full Scan observations alongside hourly and daily API counts. Personal sales are excluded from these local counts.
 
 - **Minimize** returns to the underlying game window. Click the small **ForeverFlip** button at the top to resume.
 - **Max quantity** hides AH and vendor plans above your limit. Zero or blank disables the filter. Review rechecks complete live listings and updates or removes the row until a new full scan. Incomplete searches leave the row intact.
@@ -10,7 +10,7 @@ An experimental Auction House flip finder for World of Warcraft: Forever, coveri
 - **Confirmed sold (24h)** shows the provider’s raw high-confidence count, with coverage in parentheses for incomplete days. **Confirmed sold (1h)** shows the latest API hour while the snapshot is less than an hour old. A dash means unavailable. Zero means no confirmed units in the available data.
 - **Scan** shows likely partial purchases from consecutive Full Scans, separate from API counts to avoid double counting. Only intervals fully inside the last hour or day qualify. An absent Scan value means no qualifying observation. It does not imply zero market activity.
 - Scans 5 minutes to 2 hours apart must show one stack from the same identifiable seller at the same lowest unit price shrinking before possible expiry. The remaining time band cannot increase. The count is capped by both the drop at that price and the total supply drop. Ambiguous stacks, the current character, gear and missing timing data are excluded. There is no persistent auction ID, so a cancellation followed by a similar listing can still look like a sale. The score and personal ledger are unchanged.
-- The tooltip keeps only **Est. sold / min** from the estimates. This is the daily estimate divided by 1,440. Fast estimates show **Uncertain** when confirmation is weak, data is over 12 hours old or the last reported sale was over six hours ago.
+- **Est. sold / day** shows the original daily sales estimate alongside the two confirmed counts. Fast estimates show **Uncertain** when confirmation is weak, data is over 12 hours old or the last reported sale was over six hours ago.
 - **Possibly sold** is a separate local estimate. The entire cheapest price tier must disappear before its earliest plausible expiry, with lower total supply and no cheaper replacement. The count is capped by the net supply drop. This requires usable time bands and comparable scans or a complete live check. A cancellation can look the same. These units never increase imported totals, Score or My Flips income.
 
 Discover and My Flips support scrolling. Each page contains up to 50 entries. Use the mouse wheel to move three rows at a time or drag the gold scrollbar. Prev and Next switch pages. The indicator shows the current page and total pages.
