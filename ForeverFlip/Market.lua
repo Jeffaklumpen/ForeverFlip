@@ -377,15 +377,12 @@ end
 -- Keep only positive intervals, independent of the capped price history.
 -- If an interval straddles the cutoff, its sales may predate the window.
 function M.ScanSales(market,id,now)
-    local day,hour=0,0
+    local hour=0
     local fills=market and market.scanFills
     for _,event in ipairs(fills and fills[id] or {}) do
-        if event.finish<=now and event.start>=now-86400 then
-            day=day+event.qty
-            if event.start>=now-3600 then hour=hour+event.qty end
-        end
+        if event.finish<=now and event.start>=now-3600 then hour=hour+event.qty end
     end
-    return day,hour
+    return hour
 end
 
 function M.Record(market, book, now, scope)
@@ -395,7 +392,7 @@ function M.Record(market, book, now, scope)
     local fills=market.scanFills or {}
     market.scanFills=fills
     for id,events in pairs(fills) do
-        while events[1] and events[1].start<now-86400 do table.remove(events,1) end
+        while events[1] and events[1].start<now-3600 do table.remove(events,1) end
         if #events==0 then fills[id]=nil end
     end
     local dt = old and (now - old.at) or 0
@@ -427,7 +424,7 @@ function M.Record(market, book, now, scope)
             -- this as personal income or add it to the external daily volume.
             if scope=="all" and old.scope=="all" then
                 local units=partialFills(previous,current,now)
-                if units>0 then
+                if units>0 and previous.observedAt>=now-3600 then
                     local events=fills[id] or {}
                     fills[id]=events
                     events[#events+1]={start=previous.observedAt,finish=now,qty=units}

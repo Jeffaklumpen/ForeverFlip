@@ -671,15 +671,17 @@ U.budget:SetText("10g");U.profit:SetText("1c");U.maxQty:SetText("70")
 assert(U:Apply() and U.results[1].units==2)
 U.rows[1]:Run("OnEnter")
 assert(U.tradeTooltip.activity:GetText()=="~240")
-assert(U.tradeTooltip.confirmed:GetText()=="200" and U.tradeTooltip.confirmedHour:GetText()=="7")
+assert(U.tradeTooltip.confirmed:GetText()=="200" and U.tradeTooltip.scanHour:GetText()=="-")
 U.rows[1]:Run("OnLeave")
 FF.market.scanFills={[1]={{start=now-900,finish=now,qty=3},{start=now-7200,finish=now-6000,qty=4}}}
 U.rows[1]:Run("OnEnter")
-assert(U.tradeTooltip.confirmed:GetText()=="200  |  Scan 7" and U.tradeTooltip.confirmedHour:GetText()=="7  |  Scan 3")
+assert(U.tradeTooltip.confirmed:GetText()=="200" and U.tradeTooltip.scanHour:GetText()=="3")
 U.rows[1]:Run("OnLeave")
-FF.DemandImport.items[1].sure1=nil
+local savedImport=FF.DemandImport
+FF.DemandImport=nil
 U.rows[1]:Run("OnEnter")
-assert(U.tradeTooltip.confirmedHour:GetText()=="Scan 3")
+assert(U.tradeTooltip.confirmed:GetText()=="-" and U.tradeTooltip.scanHour:GetText()=="3")
+FF.DemandImport=savedImport
 FF.market.scanFills=nil
 U.rows[1]:Run("OnLeave")
 local op=U.results[1]

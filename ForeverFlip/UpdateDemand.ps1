@@ -63,7 +63,6 @@ try {
     $lines.Add('local _, FF = ...')
     $lines.Add("FF.DemandImport = {schema=1, key=`"$label`", at=$at, items={")
     $seen=@{}
-    $pending=New-Object 'System.Collections.Generic.List[object]'
     foreach ($row in $data.items) {
         $id=$row.id
         $sold=Field $row 'vol24'
@@ -79,51 +78,9 @@ try {
         $value=Field $row 'value24'
         if ((Integer $value) -and $sold -gt 0 -and $value -gt 0) {$fields+=",avg=$(Num ([math]::Floor($value/$sold)))"}
         if ($row.nc -eq 1) {$fields+=',nc=1'}
-        # v is ALL sales. Only use it directly when there is exactly one
-        # possible confirmed count. A missing snapshot must stay unknown.
-        if ($row.nc -ne 1 -and $now-$at -lt 3600 -and (Integer $sure) -and $sure -le $sold -and
-            $row.v.Count -eq 24 -and (Integer $row.v[23]) -and $row.v[23] -le $sold) {
-            $latest=$row.v[23]
-            if ($latest -eq 0 -or $sure -eq 0) { $fields+=',sure1=0' }
-            elseif ($sure -eq $sold) { $fields+=",sure1=$(Num $latest)" }
-            elseif ($latest -eq $sold) { $fields+=",sure1=$(Num $sure)" }
-            else {
-                $ask=Field $row 'ask'
-                $nextAsk=Field $row 'ask2'
-                $spread=0
-                if ((Integer $ask) -and (Integer $nextAsk) -and $ask -gt 0) {
-                    $spread=($nextAsk*0.95-$ask)/$ask
-                }
-                $pending.Add([pscustomobject]@{id=$id;line=$lines.Count;latest=$latest;sure=$sure;sold=$sold;spread=$spread})
-            }
-        }
         $lines.Add("[$(Num $id)]={$fields},")
     }
     if ($seen.Count -eq 0) {throw 'No usable sales records returned; existing data kept.'}
-    # Keep history requests sequential and bounded. Prioritize potential flips.
-    $batch=@($pending | Sort-Object -Property spread,latest -Descending | Select-Object -First 20)
-    if ($batch.Count) { Write-Host "Checking hourly sales for $($batch.Count) items ..." }
-    foreach ($entry in $batch) {
-        Start-Sleep -Milliseconds 500
-        try {
-            $url="https://auctionhouse.tk.gg/api/m/$market/item/$($entry.id)?hours=2&v=$($data.t)"
-            $detail=Invoke-RestMethod -Uri $url -Method Get -TimeoutSec 6
-            $series=$detail.series
-            $n=$series.t.Count
-            if ($detail.house.key -cne $market -or $detail.item.id -ne $entry.id -or
-                $n -lt 1 -or $series.sure.Count -ne $n -or $series.sold.Count -ne $n -or
-                $series.t[-1] -ne $data.t -or $series.sold[-1] -ne $entry.latest) { continue }
-            if ($n -gt 1 -and [math]::Abs(($data.t-$series.t[-2])-3600000) -gt 1800000) { continue }
-            $confirmed=$series.sure[-1]
-            if ((Integer $confirmed) -and $confirmed -le $entry.latest -and $confirmed -le $entry.sure -and
-                ($entry.sure-$confirmed) -le ($entry.sold-$entry.latest)) {
-                $lines[$entry.line]=$lines[$entry.line].Replace('},',",sure1=$(Num $confirmed)},")
-            }
-        } catch {
-            Write-Warning 'Hourly history unavailable for some items. Keeping the market overview.'
-            break
-        }
-    }
     $lines.Add('}}')
     $target=Join-Path $PSScriptRoot 'DemandData.lua'
     $nonce=[Guid]::NewGuid().ToString('N')
