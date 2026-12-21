@@ -27,7 +27,7 @@ local function initialize()
     end
     -- The fee is now fixed for the faction auction house; the old user-entered quantity cap is replaced by smart sizing.
     db.settings.maxUnits, db.settings.feePct, db.settings.minROI = nil, nil, nil
-    db.settings.categories = M.NormalizeCategories(db.settings.categories, db.settings.category)
+    db.settings.categories = nil
     db.settings.category = nil
     -- Users explicitly requested safest flips first. Apply the new default
     -- once; subsequent manual column choices remain available.
@@ -87,7 +87,7 @@ function FF:SetRuleset(ruleset)
             local age = math.max(0, math.floor((time() - FF.market.latest.at) / 60))
             self:SetStatus("Saved scan: " .. age .. " min old. Verify prices before buying.")
         else
-            self:SetStatus("Market selected. Open an auctioneer and click Scan Auction House.")
+            self:SetStatus("Market selected. Open an auctioneer and click Full scan.")
         end
     else
         self:SetStatus(FF.marketIssue)
@@ -240,11 +240,10 @@ function FF:GetScanCooldown()
 end
 
 function FF:IsScanning()
-    return scan ~= nil or (self.Targeted and self.Targeted.active ~= nil)
+    return scan ~= nil
 end
 
 function FF:StopScan()
-    if self.Targeted and self.Targeted.active then self.Targeted:Finish(true); return end
     if scan then stop("Full scan stopped. Previous scan preserved.") end
 end
 
@@ -260,15 +259,6 @@ function FF:StartScan(mode)
         self:SetStatus("Open an auctioneer before scanning.")
         self:Print(self.status)
         return
-    end
-    if mode == "targeted" then
-        if not self.Targeted then self:SetStatus("Category scanner did not load."); self:Print(self.status); return end
-        local ok,started=pcall(self.Targeted.Start,self.Targeted,self.market,self.settings.categories,math.min(self.settings.maxSpend,GetMoney()))
-        if not ok then
-            self.Targeted:Abort("Category scanner error: "..tostring(started))
-            return false
-        end
-        return started
     end
     if not C_AuctionHouse or type(C_AuctionHouse.ReplicateItems) ~= "function"
         or type(C_AuctionHouse.GetNumReplicateItems) ~= "function"

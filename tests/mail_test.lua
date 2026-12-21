@@ -330,3 +330,34 @@ assert(L:SaveManual(123,nil,function() return L:RecordFee(extra,500) end))
 assert(L:ReconcileAuction(extra,third,17100,0,1))
 assert(not L:UndoManual(123) and extra.soldQty==1 and extra.lostFees==500)
 print("Selected receipt, manual undo, identical mail IDs, split sales and stale undo guards passed")
+
+-- Removed before sold, including a zero-quantity owned row and repeated updates.
+FF.character={}
+now=now+7200
+local pending,auction=list(1,37000)
+pending.auctions[1].deposit=100
+assert(L:AuctionStatus(auction,"Cancelled") and pending.lostFees==100)
+local rows={{auctionID=auction,quantity=0,status=1}}
+C_AuctionHouse={GetOwnedAuctions=function() return rows end}
+assert(L:SyncOwned(true) and L:SyncOwned(true))
+assert(L:GroupByID(123).status=="Sold - awaiting mail")
+assert(pending.lostFees==0 and pending.proceeds==0 and #pending.sales==0)
+assert(not L:AuctionStatus(auction,"Cancelled"))
+now=now+3600
+inbox={{gross=37000,arrived=now}}
+assert(Mail:AutoRecordSales()==1 and pending.proceeds==36105)
+assert(L:SyncOwned(true) and Mail:AutoRecordSales()==0 and L:GroupByID(123).status=="Sold")
+local other,otherID=list(1,42000)
+assert(L:AuctionStatus(otherID,"Cancelled"))
+rows={{auctionID=otherID+100,itemKey={itemID=123},status=1}}
+assert(L:SyncOwned(true) and L:GroupByID(123).verifySold and other.soldQty==0)
+assert(L:AuctionStatus(otherID,"Sold - record proceeds","notification"))
+assert(not other.auctions[1].depositNeedsReview)
+print("Sold before mail and unlinked auction tests passed")
+
+local removed,removedID=list(1,43000)
+removed.auctions[1].deposit=300
+frames[1].event(nil,"AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",1,"removed",removedID)
+assert(removed.auctions[1].status=="Unknown - verify" and removed.lostFees==0)
+frames[1].event(nil,"AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",4,"sold",removedID)
+assert(removed.auctions[1].status=="Sold - record proceeds" and removed.lostFees==0)

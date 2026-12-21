@@ -90,6 +90,13 @@ local function divider(parent,x,y,w)
     t:SetColorTexture(0.55,0.43,0.21,0.76)
     return t
 end
+-- Short inset rules keep the row highlights and the table border clear.
+local function columnRule(parent,x,height,header)
+    local line=parent:CreateTexture(nil,"ARTWORK")
+    line:SetPoint("TOPLEFT",parent,"TOPLEFT",x,-9)
+    line:SetSize(1,height-18)
+    line:SetColorTexture(.74,.64,.41,header and .38 or .21)
+end
 local function artwork(parent,name,x,y,w,h,layer)
     local t=parent:CreateTexture(nil,layer or "ARTWORK")
     t:SetSize(w,h); t:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y);t:SetTexture(ART..name)
@@ -139,8 +146,6 @@ local function refreshButton(b)
         style="ButtonGold"; fg=C.ink; tint=b.ffHover and 1 or 0.94
     elseif b.ffSelected or b.ffHover then
         style="ButtonSelected"; fg=C.goldBright; tint=b.ffHover and 1 or 0.90
-    elseif b.ffCategory then
-        style="Quiet"
     elseif b.ffTab then
         style="Quiet"
     end
@@ -544,78 +549,26 @@ function UI:Build()
     discover:SetAllPoints(f)
     self.discover=discover
 
-    -- Persistent category list doubles as the filter AND the actual server
-    -- category selection. Do not silently run a full scan for this button.
-    local side=panel(discover,15,-149,225,630,C.surface,C.gold,"Ornate")
-    text(side,"Scan categories",19,-19,187,21,C.goldBright,"LEFT",true)
-    divider(side,16,-56,193)
-    button(side,"All",16,-66,92,27,function()
-        if FF:IsScanning() then return end
-        for _,name in ipairs(M.CATEGORIES) do if name~="All items" then FF.settings.categories[name]=true end end
-        UI:Refresh(true)
-    end)
-    button(side,"None",117,-66,92,27,function()
-        if FF:IsScanning() then return end
-        FF.settings.categories={};UI:Refresh(true)
-    end)
-    self.categoryButtons={}
-    local i=0
-    for _,category in ipairs(M.CATEGORIES) do
-        if category~="All items" then
-            local selected=category
-            local b=button(side,category,16,-103-i*42,193,39,function()
-                if FF:IsScanning() then return end
-                local set=FF.settings.categories
-                set[selected]=not set[selected] or nil
-                UI:Refresh(true)
-            end)
-            b.ffCategory=true
-            b.ffLabel:ClearAllPoints()
-            b.ffLabel:SetPoint("LEFT",b,"LEFT",46,0)
-            b.ffLabel:SetWidth(143)
-            b.ffLabel:SetJustifyH("LEFT")
-            if b.ffLabel.SetFont then pcall(b.ffLabel.SetFont,b.ffLabel,"Fonts\\ARIALN.TTF",17,"") end
-            local square=b:CreateTexture(nil,"ARTWORK")
-            square:SetSize(23,23);square:SetPoint("LEFT",b,"LEFT",12,0)
-            square:SetTexture(ART.."Input")
-            local check=b:CreateTexture(nil,"OVERLAY")
-            check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-            check:SetSize(24,24);check:SetPoint("CENTER",square,"CENTER",0,0)
-            if check.SetVertexColor then check:SetVertexColor(1,.83,.40,1) end
-            b.ffCheck=check
-            self.categoryButtons[category]=b
-            i=i+1
-        end
-    end
-    self.selectedLabel=text(side,"",17,-488,191,13,C.muted,"CENTER")
-    self.scanButton=button(side,"Scan selected",16,-513,193,46,function()
+    self.fullButton=button(discover,"Full scan",15,-148,225,56,function()
         if FF:IsScanning() then FF:StopScan()
-        elseif UI:Apply() then FF:StartScan("targeted") end
+        elseif UI:Apply() then FF:StartScan("full") end
     end,true)
-    tooltip(self.scanButton,"Targeted scan",{
-        "Searches ONLY selected auction categories, then checks complete price levels for candidate items.",
-        "Up to 120 item price checks per run; repeat to cover more. No full-scan cooldown; normal search throttling applies.",
-        "Keep the auction house open and avoid other auction searches during the scan."
-    })
-    self.fullButton=button(side,"Full scan",16,-570,193,37,function()
-        if UI:Apply() then FF:StartScan("full") end
-    end)
-    tooltip(self.fullButton,"Full market scan",{"Downloads all auction categories in one snapshot.","Subject to the server's 15-minute full-scan cooldown."})
-    self.scanLabel=text(side,"",16,-611,193,12,C.muted,"CENTER")
+    tooltip(self.fullButton,"Full scan",{"Checks all supported categories in one snapshot.","The server limits how often you can scan."})
+    self.scanLabel=text(discover,"",15,-211,225,13,C.muted,"CENTER")
 
     self.bestMetric=metric(discover,260,-148,245,"Best est. profit","-",C.green,"Profit")
     self.countMetric=metric(discover,518,-148,245,"Matching flips","0",C.text,"Tag")
     self.goldMetric=metric(discover,776,-148,245,"Available gold",money(GetMoney()),C.goldBright,"Gold")
 
     local s=FF.settings
-    self.budget=edit(discover,"Max spend / flip",273,-276,168,M.MoneyInput(s.maxSpend),
+    self.budget=edit(discover,"Max spend / flip",15,-276,225,M.MoneyInput(s.maxSpend),
         {"Maximum total cost of one flip.","Examples: 2g, 50s, 1g 25s. A bare number means gold."})
-    self.profit=edit(discover,"Minimum profit",461,-276,168,M.MoneyInput(s.minProfit),
+    self.profit=edit(discover,"Minimum profit",260,-276,245,M.MoneyInput(s.minProfit),
         {"Minimum estimated total net profit.","Examples: 50s, 2g, 1g 25s. A bare number means silver."})
-    self.minSold=edit(discover,"Min sold / day",649,-276,168,s.minSold or 0,
+    self.minSold=edit(discover,"Min sold / day",518,-276,245,s.minSold or 0,
         {"AH flips only. Vendor sales do not depend on demand.","Enter 0 to allow unknown sales data, or e.g. 10 to require at least 10 estimated sales per day."})
-    button(discover,"Apply filters",842,-274,179,42,function() UI:Apply() end,true)
-    self.demandStatus=text(discover,"",260,-323,490,12,C.muted)
+    button(discover,"Apply filters",776,-274,245,42,function() UI:Apply() end,true)
+    self.demandStatus=text(discover,"",15,-323,735,12,C.muted)
     self.scanScope=text(discover,"",760,-323,255,12,C.muted,"RIGHT")
 
     local settingsPanel=panel(f,719,-88,330,141,C.surface,C.gold,"Ornate")
@@ -637,23 +590,24 @@ function UI:Build()
 
     -- Dedicated table and dedicated review panel: never cover the buttons
     -- or hide live result columns behind the purchase confirmation.
-    local tablePane=panel(discover,260,-342,761,437,C.root,C.line,"Table")
+    local tablePane=panel(discover,15,-342,1006,437,C.root,C.line,"Table")
     local columns={
-        {label="Item", x=10, w=216, key="name"},
-        {label="Qty", x=230, w=39, key="units"},
-        {label="Total cost", x=271, w=100, key="cost"},
-        {label="Sell each", x=372, w=100, key="sell"},
-        {label="Est. profit", x=473, w=108, key="net"},
-        {label="Score", x=582, w=94, key="flipScore"},
+        {label="Item", x=10, w=303, key="name"},
+        {label="Qty", x=320, w=60, key="units"},
+        {label="Total cost", x=380, w=139, key="cost"},
+        {label="Sell each", x=519, w=135, key="sell"},
+        {label="Est. profit", x=654, w=140, key="net"},
+        {label="Score", x=794, w=106, key="flipScore"},
     }
     self.columns=columns
-    local header=panel(tablePane,1,-1,759,44,C.surface,nil,"Card")
-    for _,col in ipairs(columns) do
+    local header=panel(tablePane,1,-1,1004,44,C.surface,nil,"Card")
+    for j,col in ipairs(columns) do
+        if j>1 then columnRule(header,col.x-9,44,true) end
         local current=col
         local h=CreateFrame("Button",nil,header)
         h:SetSize(current.w-3,42)
         h:SetPoint("TOPLEFT",header,"TOPLEFT",current.x,-1)
-        h.label=text(h,current.label,0,-12,current.w-3,15,C.muted)
+        h.label=text(h,current.label,0,-12,current.w-13,15,C.muted)
         h:SetScript("OnClick",function() UI:SortBy(current.key) end)
         h:SetScript("OnEnter",function(self) self.label:SetTextColor(unpack(C.goldBright)) end)
         h:SetScript("OnLeave",function() UI:UpdateSortHeaders() end)
@@ -670,27 +624,28 @@ function UI:Build()
     for i=1,7 do
         local row=CreateFrame("Button",nil,tablePane)
         row:SetPoint("TOPLEFT",tablePane,"TOPLEFT",2,-47-(i-1)*54)
-        row:SetSize(757,52)
+        row:SetSize(1002,52)
         local bg=row:CreateTexture(nil,"BACKGROUND",nil,0)
         bg:SetAllPoints();bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
         skin(row,"ButtonSelected",10,0.82);skinVisible(row,false)
         local hi=row:CreateTexture(nil,"HIGHLIGHT")
         hi:SetAllPoints();hi:SetColorTexture(unpack(C.hover))
-        divider(row,8,-51,741):SetColorTexture(.24,.29,.21,.65)
+        divider(row,8,-51,986):SetColorTexture(.24,.29,.21,.65)
         local iconFrame=artwork(row,"ButtonDark",8,-5,43,43)
         row.icon=row:CreateTexture(nil,"ARTWORK",nil,1)
         row.icon:SetSize(37,37)
         row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",11,-8)
         row.icon:SetTexCoord(.07,.93,.07,.93)
-        row.itemName=text(row,"",58,-8,166,15,C.text)
-        row.detail=text(row,"",58,-29,166,12,C.muted)
+        row.itemName=text(row,"",58,-8,245,15,C.text)
+        row.detail=text(row,"",58,-29,245,12,C.muted)
         row.cells={}
         for j=2,#columns do
             local col=columns[j]
-            row.cells[j]=text(row,"",col.x-2,-10,col.w-5,j==#columns and 18 or 15,C.text,"LEFT",j==#columns)
+            columnRule(row,col.x-10,52)
+            row.cells[j]=text(row,"",col.x-1,-10,col.w-15,j==#columns and 18 or 15,C.text,"LEFT",j==#columns)
         end
-        row.costEach=text(row,"",269,-30,98,12,C.muted)
-        row.scoreLabel=text(row,"",580,-30,92,12,C.muted)
+        row.costEach=text(row,"",379,-30,124,12,C.muted)
+        row.scoreLabel=text(row,"",793,-30,91,12,C.muted)
         row.cells[5]:SetTextColor(unpack(C.green))
         local function open(direct)
             local r=row.result
@@ -698,13 +653,13 @@ function UI:Build()
             UI:HideTradeTooltip()
             if FF.Buy then UI:OpenReview(r,direct and not r.overLimit) else FF:Print("Purchase review unavailable.") end
         end
-        row.reviewButton=button(row,"Buy",681,-9,68,34,function() open(true) end)
+        row.reviewButton=button(row,"Buy",903,-9,90,34,function() open(true) end)
         row:SetScript("OnEnter",function(self) UI:ShowTradeTooltip(self) end)
         row:SetScript("OnLeave",function() UI:HideTradeTooltip() end)
         row:SetScript("OnClick",function() open(false) end)
         self.rows[i]=row
     end
-    self.empty=text(tablePane,"",24,-140,713,16,C.muted,"CENTER")
+    self.empty=text(tablePane,"",24,-140,958,16,C.muted,"CENTER")
     self.empty:SetWordWrap(true);self.empty:SetHeight(70)
     self.pageLabel=text(discover,"",1130,-811,95,14,C.muted,"CENTER")
     self.prevButton=button(discover,"Prev",1040,-800,82,35,function()
@@ -714,7 +669,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.17-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.18-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -763,23 +718,15 @@ function UI:Apply()
 end
 
 function UI:UpdateScanButton()
-    if not self.scanButton then return end
-    local scanning=FF.IsScanning and FF:IsScanning()
+    if not self.fullButton then return end
     local remaining=FF.GetScanCooldown and FF:GetScanCooldown() or 0
     local latest=FF.market and FF.market.latest
-    if scanning then
-        self.scanButton:SetText("Stop scan")
-        self.scanButton:Enable()
-        self.fullButton:SetText("Full scan")
-        self.fullButton:Disable()
-        local t=FF.Targeted and FF.Targeted.active
+    if FF:IsScanning() then
+        self.fullButton:SetText("Stop scan")
+        self.fullButton:Enable()
         self.scanLabel:SetTextColor(unpack(C.muted))
-        if t and t.queue then self.scanLabel:SetText(string.format("Checking %d / %d items",t.checked+t.skipped,math.min(#t.queue,FF.Targeted.LIMIT)))
-        elseif t then self.scanLabel:SetText("Searching categories...")
-        else self.scanLabel:SetText("Scanning...") end
+        self.scanLabel:SetText("Scanning...")
     else
-        self.scanButton:SetText("Scan selected")
-        if M.CategoryCount(FF.settings.categories)>0 then self.scanButton:Enable() else self.scanButton:Disable() end
         if remaining>0 then
             self.fullButton:SetText(string.format("Full scan in %d:%02d",math.floor(remaining/60),remaining%60))
             self.fullButton:Disable()
@@ -824,14 +771,7 @@ function UI:Refresh(reset)
     if not self.frame then return end
     self.marketName:SetText(FF.marketKey or "Choose your market in Settings")
     local s = FF.settings
-    s.categories=M.NormalizeCategories(s.categories,s.category)
-    local selected=M.CategoryCount(s.categories)
-    self.selectedLabel:SetText(selected.." / "..(#M.CATEGORIES-1).." categories selected")
-    for value,b in pairs(self.categoryButtons) do
-        b.ffSelected=not not s.categories[value]
-        if b.ffSelected then b.ffCheck:Show() else b.ffCheck:Hide() end
-        refreshButton(b)
-    end
+    s.categories,s.category=nil,nil
     self.demandStatus:SetText(FF.Demand and FF.Demand:Status(FF.marketKey,time()) or "No sales data")
     local latest=FF.market and FF.market.latest
     if latest and latest.scope=="targeted" then
@@ -904,15 +844,8 @@ function UI:Render()
     end
     if #results == 0 then
         local latest = FF.market and FF.market.latest
-        local count=M.CategoryCount(FF.settings.categories)
-        local message=FF.marketIssue or (latest and "No flips meet the profit, budget and sales checks. Scan more items or update sales data."
-            or "Select categories and scan the Auction House.")
-        if count==0 then message="Select at least one category in the left panel."
-        elseif latest and latest.scope=="targeted" then
-            message="No matches in the checked items. Repeat the targeted scan to check more candidates."
-        elseif latest and latest.scope~="all" and not FF.settings.categories["Trade Goods"] then
-            message="Your saved scan contains trade goods only. Scan selected categories."
-        end
+        local message=FF.marketIssue or (latest and "No matches. Check your filters or run a new full scan."
+            or "Open the Auction House and click Full scan.")
         self.empty:SetText(message)
         self.empty:Show()
     else self.empty:Hide() end
@@ -933,11 +866,8 @@ function UI:Show()
     if FF.marketIssue then self:SetStatus(FF.marketIssue)
     elseif FF.status then self:SetStatus(FF.status)
     elseif FF.market and FF.market.latest then
-        if FF.market.latest.scope == "targeted" then
-            local scan=FF.market.latest
-            self:SetStatus(string.format("Saved targeted scan: %d / %d candidate items checked.",scan.checked or 0,scan.candidates or 0))
-        elseif FF.market.latest.scope ~= "all" then
-            self:SetStatus("Saved trade-goods scan. Your next full scan will include other supported categories.")
+        if FF.market.latest.scope ~= "all" then
+            self:SetStatus("Saved partial scan. Click Full scan to check all supported items.")
         else
             self:SetStatus("Saved scan loaded. Verify live prices before buying.")
         end
@@ -1304,7 +1234,10 @@ function UI:BuildLedger(parent)
     local h=panel(pane,12,-151,1306,42,C.surface,nil,"Card")
     local cols={{"Item",14,280},{"Bought",300,75},{"Total cost",378,120},{"Sold",501,65},
         {"Listed",570,72},{"Listed each",646,169},{"Sale income",820,145},{"Profit earned",969,124},{"Status",1100,190}}
-    for _,col in ipairs(cols) do text(h,col[1],col[2],-10,col[3],16,C.muted) end
+    for j,col in ipairs(cols) do
+        if j>1 then columnRule(h,col[2]-8,42,true) end
+        text(h,col[1],col[2],-10,col[3]-10,16,C.muted)
+    end
     self.ledgerRows={}
     for i=1,7 do
         local row=CreateFrame("Button",nil,pane)
@@ -1312,10 +1245,13 @@ function UI:BuildLedger(parent)
         local bg=row:CreateTexture(nil,"BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(unpack(i%2==0 and C.rowAlt or C.row))
         local hilite=row:CreateTexture(nil,"HIGHLIGHT"); hilite:SetAllPoints(); hilite:SetColorTexture(unpack(C.hover))
         row.icon=row:CreateTexture(nil,"ARTWORK"); row.icon:SetSize(39,39); row.icon:SetPoint("TOPLEFT",row,"TOPLEFT",9,-6)
-        row.name=text(row,"",60,-7,236,17,C.text)
-        row.date=text(row,"",60,-29,236,13,C.muted)
+        row.name=text(row,"",60,-7,225,17,C.text)
+        row.date=text(row,"",60,-29,225,13,C.muted)
         row.values={}
-        for j=2,#cols do row.values[j]=text(row,"",cols[j][2],-14,cols[j][3],16,C.text) end
+        for j=2,#cols do
+            columnRule(row,cols[j][2]-8,51)
+            row.values[j]=text(row,"",cols[j][2],-14,cols[j][3]-10,16,C.text)
+        end
         row:SetScript("OnClick",function(self)
             if self.group then UI:OpenLedgerGroup(self.group)
             elseif self.lot then UI:OpenLedgerDetail(self.lot,self.pending) end
@@ -1339,7 +1275,7 @@ function UI:RefreshLedger()
     local stats=l:Stats()
     local groups=l:Groups()
     local remaining,sold,missing=0,0,0
-    for _,g in ipairs(groups) do remaining=remaining+g.remaining; sold=sold+g.sold; missing=missing+g.missing end
+    for _,g in ipairs(groups) do remaining=remaining+g.remaining-(g.awaiting or 0); sold=sold+g.sold+(g.awaiting or 0); missing=missing+g.missing end
     self.ledgerStats[1]:SetText(tostring(remaining))
     self.ledgerStats[2]:SetText(money(stats.invested))
     self.ledgerStats[3]:SetText(signedMoney(stats.realized))
@@ -1383,7 +1319,7 @@ function UI:RefreshLedger()
             row.values[2]:SetText(tostring(g and g.qty or p.qty))
             row.values[3]:SetText(money(g and g.cost or p.cost))
             row.values[3]:SetTextColor(unpack(g and g.missing>0 and C.warning or C.text))
-            row.values[4]:SetText(g and tostring(g.sold) or "-")
+            row.values[4]:SetText(g and tostring(g.sold+(g.awaiting or 0)) or "-")
             local owned=g and g.owned
             row.values[5]:SetText(owned and owned.known and tostring(owned.qty) or "-")
             local price="-"
@@ -1445,7 +1381,7 @@ function UI:BuildLedgerDetail(parent)
     self.ledgerOverviewRelist=text(watchPanel,"",251,-101,198,16,C.text,"RIGHT",true)
     self.ledgerOverviewSale=button(overview,"Record sale",15,-492,222,39,function() UI:ShowGroupSale() end,true)
     self.ledgerOverviewMore=button(overview,"More options",248,-492,232,39,function()
-        UI.ledgerAdvanced=true; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
+        UI.ledgerSection=nil; UI.ledgerAdvanced=true; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
     end)
     self.ledgerOverviewAdd=button(overview,"Add missing purchases",15,-540,222,36,function() UI:ShowAddPurchase() end,true)
     self.ledgerOverviewAdd:Hide()
@@ -1485,6 +1421,24 @@ function UI:BuildLedgerDetail(parent)
 
     self.ledgerDetailBody=CreateFrame("Frame",nil,p); self.ledgerDetailBody:SetAllPoints(p)
     local body=self.ledgerDetailBody
+    local function section()
+        local page=CreateFrame("Frame",nil,body)
+        page:SetAllPoints(body)
+        return page
+    end
+    local menu,listing,sale=section(),section(),section()
+    self.optionsMenu,self.listingTools,self.saleTools=menu,listing,sale
+    local function openSection(page)
+        UI.ledgerSection=page
+        UI.ledgerDetailMessage:SetText("")
+        UI:ResetSaleFields()
+        UI.editLot=nil
+        UI:RefreshLedgerDetail()
+    end
+    self.manageListing=button(menu,"Manage listing",15,-220,222,39,function() openSection(listing) end)
+    self.manageSale=button(menu,"Sale or fee",248,-220,222,39,function() openSection(sale) end)
+    button(listing,"Back to options",15,-368,455,37,function() openSection(nil) end)
+    self.saleBack=button(sale,"Back to options",15,-399,455,37,function() openSection(nil) end)
     text(body,"Linked auction",15,-127,255,16,C.goldBright)
     self.ledgerAuctionLabel=text(body,"",15,-151,450,14,C.text)
     function UI:ResetSaleFields()
@@ -1492,10 +1446,10 @@ function UI:BuildLedgerDetail(parent)
         self.ledgerQty:SetText("1"); self.ledgerProceeds:SetText(""); self.ledgerFees:SetText("")
         self.ledgerRecordSale:Disable()
     end
-    self.ledgerAuctionNav=button(body,"Next auction",15,-176,140,31,function()
+    self.ledgerAuctionNav=button(body,"Next auction",325,-120,145,31,function()
         UI.editAuction=nil; UI:ResetSaleFields(); UI.ledgerDetailMessage:SetText(""); UI.ledgerAuctionIndex=(UI.ledgerAuctionIndex or 1)+1; UI:RefreshLedgerDetail()
     end)
-    self.ledgerLink=button(body,"Link listing",165,-176,135,31,function()
+    self.ledgerLink=button(listing,"Link listing",15,-253,222,31,function()
         local l=FF.Ledger; local lot=UI.ledgerSelected
         local candidate=UI.displayedListing
         if not candidate or not lot then return end
@@ -1508,16 +1462,16 @@ function UI:BuildLedgerDetail(parent)
             UI:RefreshLedger()
         else UI.ledgerDetailMessage:SetText("Listing changed. Refresh owned listings and choose again.") end
     end)
-    self.ledgerCandidate=button(body,"Next listing",310,-176,155,31,function()
+    self.ledgerCandidate=button(listing,"Next listing",248,-253,222,31,function()
         UI.ledgerCandidateIndex=(UI.ledgerCandidateIndex or 1)+1; UI:RefreshLedgerDetail()
     end)
-    self.ledgerCandidateLabel=text(body,"",15,-215,447,13,C.muted)
-    self.ledgerAuctionDeposit=text(body,"",15,-234,447,13,C.muted)
-    self.ledgerQty=edit(body,"Units sold",15,-270,100,"1",{"Record only units that have actually sold."})
-    self.ledgerProceeds=edit(body,"Net proceeds (g)",126,-270,170,"",{"Enter actual sale proceeds after auction house fee; exclude returned deposits."})
-    self.ledgerFees=edit(body,"Lost fees (g)",306,-270,159,"",{"Enter any lost deposits or additional fees. Do not double-count the auction fee."})
-    text(body,"Use actual proceeds from your mailbox, excluding returned deposits.",15,-315,447,13,C.muted)
-    self.ledgerRecordSale=button(body,"Record sale",15,-341,145,35,function()
+    self.ledgerCandidateLabel=text(listing,"",15,-215,447,13,C.muted)
+    self.ledgerAuctionDeposit=text(body,"",15,-177,447,13,C.muted)
+    self.ledgerQty=edit(sale,"Units sold",15,-270,100,"1",{"Record only units that have actually sold."})
+    self.ledgerProceeds=edit(sale,"Net proceeds (g)",126,-270,170,"",{"Enter actual sale proceeds after auction house fee; exclude returned deposits."})
+    self.ledgerFees=edit(sale,"Lost fees (g)",306,-270,159,"",{"Enter any lost deposits or additional fees. Do not double-count the auction fee."})
+    text(sale,"Use actual proceeds from your mailbox, excluding returned deposits.",15,-315,447,13,C.muted)
+    self.ledgerRecordSale=button(sale,"Record sale",15,-341,222,35,function()
         local lot=UI.ledgerSelected; local l=FF.Ledger
         local qty=tonumber(UI.ledgerQty:GetText())
         local proceeds=M.ParseMoney(UI.ledgerProceeds:GetText(),"g")
@@ -1557,7 +1511,7 @@ function UI:BuildLedgerDetail(parent)
         field:SetScript("OnEnterPressed",function(e) e:ClearFocus() end)
     end
     self.ledgerRecordSale:Disable()
-    self.ledgerRecordFee=button(body,"Record fee only",170,-341,150,35,function()
+    self.ledgerRecordFee=button(sale,"Record fee only",248,-341,222,35,function()
         local fee=M.ParseMoney(UI.ledgerFees:GetText(),"g")
         local lot=UI.ledgerSelected
         local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
@@ -1575,14 +1529,14 @@ function UI:BuildLedgerDetail(parent)
         UI.ledgerDetailMessage:SetText(ok and "Lost fee recorded." or "Enter the actual lost fee first.")
         if ok then UI.ledgerFees:SetText(""); UI:RefreshLedger() end
     end)
-    button(body,"Mark returned",330,-341,135,35,function()
+    self.markReturned=button(listing,"Mark returned",248,-303,222,35,function()
         local lot=UI.ledgerSelected; local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
         if a and (a.status=="Listed" or a.status=="Unknown - verify") then
             FF.Ledger:AuctionStatus(a.id,"Returned (manual)"); a.manual=true
             UI.ledgerDetailMessage:SetText("Marked returned manually. No sale recorded."); UI:RefreshLedger()
         else UI.ledgerDetailMessage:SetText("Select a linked auction that was actually cancelled or returned.") end
     end)
-    button(body,"Refresh owned listings",15,-391,215,34,function()
+    button(listing,"Refresh listings",15,-303,222,34,function()
         if FF:IsScanning() or (FF.Buy and FF.Buy.active) then UI.ledgerDetailMessage:SetText("Finish the current AH operation first."); return end
         if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions and C_AuctionHouse.IsThrottledMessageSystemReady
             and C_AuctionHouse.IsThrottledMessageSystemReady() then
@@ -1590,7 +1544,7 @@ function UI:BuildLedgerDetail(parent)
             UI.ledgerDetailMessage:SetText(ok and "Requested owned auctions. Select a matching listing." or "Open the Auctions tab to load owned listings.")
         else UI.ledgerDetailMessage:SetText("Open the Auctions tab and try again.") end
     end)
-    self.ledgerFillMail=button(body,"Fill from sale mail",240,-391,225,34,function()
+    self.ledgerFillMail=button(sale,"Fill from sale mail",15,-204,455,34,function()
         local lot=UI.ledgerSelected
         local a=lot and lot.auctions[UI.ledgerAuctionIndex or 1]
         local expected=a and a.status=="Sold - record proceeds" and a.qty or nil
@@ -1607,19 +1561,19 @@ function UI:BuildLedgerDetail(parent)
             UI.ledgerDetailMessage:SetText(#candidates>1 and "Multiple matching sales. Enter the correct amount manually." or "No unique saved or inbox invoice found. Open your mailbox or enter proceeds manually.")
         end
     end)
-    self.ledgerPrevLot=button(body,"Next purchase",15,-445,215,34,function()
+    self.ledgerPrevLot=button(menu,"Next purchase",15,-317,222,34,function()
         local group=UI:CurrentLedgerGroup()
         if not group or #group.lots<2 then return end
         local idx=1
         for i,lot in ipairs(group.lots) do if lot==UI.ledgerSelected then idx=i; break end end
         UI:OpenLedgerDetail(group.lots[idx%#group.lots+1],false,true)
     end)
-    self.ledgerAddPurchase=button(body,"Add purchase",240,-445,225,34,function() UI:ShowAddPurchase() end,true)
-    self.ledgerBackToOverview=button(body,"Back to overview",15,-497,215,34,function()
+    self.ledgerAddPurchase=button(menu,"Add purchase",15,-269,222,34,function() UI:ShowAddPurchase() end,true)
+    self.ledgerBackToOverview=button(menu,"Back to overview",15,-371,455,34,function()
         UI.ledgerAdvanced=false; UI.ledgerDetailMessage:SetText(""); UI:RefreshLedgerDetail()
     end)
-    self.ledgerDeletePurchase=button(body,"Delete purchase",240,-497,225,34,function() UI:ShowDeleteFlip(false) end)
-    self.undoManual=button(body,"Undo last entry",15,-542,450,34,function()
+    self.ledgerDeletePurchase=button(menu,"Delete purchase",248,-317,222,34,function() UI:ShowDeleteFlip(false) end)
+    self.undoManual=button(menu,"Undo last entry",248,-269,222,34,function()
         local lot=UI.ledgerSelected
         if lot and FF.Ledger:UndoManual(lot.itemID) then
             UI:ResetSaleFields(); UI:RefreshLedger()
@@ -1830,6 +1784,7 @@ function UI:OpenLedgerDetail(p,pending,advanced)
     if self.groupSalePanel then self.groupSalePanel:Hide() end
     self.vendorSalePanel:Hide()
     self.ledgerSelected,self.ledgerSelectedPending=p,pending
+    self.ledgerSection=nil
     self.ledgerAdvanced=advanced==true
     self.editAuction,self.editLot=nil,nil
     self.ledgerAuctionIndex,self.ledgerCandidateIndex=1,1
@@ -1849,12 +1804,14 @@ function UI:RefreshLedgerOverview(g)
     else status=g.owned.qty.." listed  |  "..g.notListed.." not currently listed" end
     if g.status=="Check sales" then status="Sale needs recording" end
     if (g.depositReview or 0)>0 then status=g.depositReview.." lost deposit(s) need review - More options" end
+    if g.awaiting then status=g.awaiting.." sold on AH. Waiting for sale mail."
+    elseif g.verifySold then status="Unlinked AH sale for this item. Check your mail." end
     if g.vendorSold then status=status.."  |  "..g.vendorSold.." sold to vendor" end
     self.ledgerDetailInfo:SetText(status)
     self.ledgerDetailInfo:SetTextColor(unpack((g.missing>0 or (g.depositReview or 0)>0) and C.warning or C.muted))
     self.ledgerOverviewBought:SetText(tostring(g.qty))
     self.ledgerOverviewListed:SetText(known and tostring(g.owned.qty) or "-")
-    self.ledgerOverviewSold:SetText(tostring(g.sold))
+    self.ledgerOverviewSold:SetText(tostring(g.sold+(g.awaiting or 0)))
     self.ledgerOverviewCost:SetText(money(g.cost))
     local avg=g.cost/math.max(1,g.qty)
     self.ledgerOverviewBuy:SetText((avg%1~=0 and "~" or "")..money(math.floor(avg)))
@@ -1870,7 +1827,7 @@ function UI:RefreshLedgerOverview(g)
     self.ledgerOverviewEarned:SetTextColor(unpack(g.profit>=0 and C.green or C.warning))
     self.ledgerOverviewExpected:SetText(g.expectedListedProfit~=nil and signedMoney(g.expectedListedProfit) or "-")
     self.ledgerOverviewExpected:SetTextColor(unpack(g.expectedListedProfit and (g.expectedListedProfit>=0 and C.green or C.warning) or C.muted))
-    self.ledgerOverviewHint:SetText(g.expectedListedProfit~=nil and ("Total profit: "..signedMoney(g.profit+g.expectedListedProfit)) or
+    self.ledgerOverviewHint:SetText(g.awaiting and "Profit updates when sale mail is matched." or g.expectedListedProfit~=nil and ("Total profit: "..signedMoney(g.profit+g.expectedListedProfit)) or
         (g.remaining==0 and "Nothing left to sell." or (g.missing>0 and "Missing purchase cost." or "Available when all remaining items are listed.")))
     local w=g.watch or {}
     self.ledgerOverviewMarket:SetText(w.low and (money(w.low).." | "..math.floor((w.age or 0)/60).."m ago") or "-")
@@ -1923,21 +1880,34 @@ function UI:RefreshLedgerDetail()
         self:RefreshLedgerOverview(group)
         return
     end
-    self.ledgerDetail:SetHeight(599)
-    if l.undo and l.undo[p.itemID] then self.undoManual:Enable() else self.undoManual:Disable() end
+    local function visible(control,show)
+        if show then control:Show() else control:Hide() end
+    end
+    local multiple=group and #group.lots>1
+    self.ledgerDetail:SetHeight((multiple or self.ledgerSection) and 455 or 423)
+    self.ledgerBackToOverview:ClearAllPoints()
+    self.ledgerBackToOverview:SetPoint("TOPLEFT",self.optionsMenu,"TOPLEFT",15,multiple and -371 or -319)
+    visible(self.optionsMenu,not self.ledgerSection)
+    visible(self.listingTools,self.ledgerSection==self.listingTools)
+    visible(self.saleTools,self.ledgerSection==self.saleTools)
+    visible(self.undoManual,l.undo and l.undo[p.itemID])
+    visible(self.ledgerPrevLot,multiple)
+    visible(self.ledgerDeletePurchase,multiple)
     self.ledgerOverview:Hide(); self.ledgerDetailBody:Show(); self.ledgerDetailMessage:Show()
     self.ledgerDetailInfo:SetText(p.qty.." bought for "..money(p.cost).."  |  "..l:Remaining(p).." remaining")
     self.ledgerDetailInfo:SetTextColor(unpack(C.muted))
     if group then
         local index=1; for i,lot in ipairs(group.lots) do if lot==p then index=i; break end end
         self.ledgerPrevLot:SetText("Purchase "..index.."/"..#group.lots.." - next")
-        if #group.lots>1 then self.ledgerPrevLot:Enable() else self.ledgerPrevLot:Disable() end
         if group.missing>0 then self.ledgerAddPurchase:SetText("Add "..group.missing.." missing items") else self.ledgerAddPurchase:SetText("Add purchase") end
     end
     local auctions=p.auctions or {}
     self.ledgerAuctionIndex=math.max(1,((self.ledgerAuctionIndex or 1)-1)%math.max(1,#auctions)+1)
     local a=auctions[self.ledgerAuctionIndex]
-    self.ledgerAuctionLabel:SetText(a and (a.status.."  "..listingText(a.id,a.originalQty or math.max(a.qty,1),a.buyout)) or "No listing linked yet")
+    visible(self.ledgerAuctionNav,self.ledgerSection and #auctions>1)
+    visible(self.markReturned,a and (a.status=="Listed" or a.status=="Unknown - verify"))
+    local label=a and (a.status=="Sold - record proceeds" and "Sold - awaiting mail" or a.status)
+    self.ledgerAuctionLabel:SetText(a and (label.."  "..listingText(a.id,a.originalQty or math.max(a.qty,1),a.buyout)) or "No listing linked yet")
     local depositText="Deposit: not known"
     if a and a.depositRecorded then depositText="Lost deposit recorded: "..money(a.lostDeposit or 0)
     elseif a and a.depositNeedsReview then depositText="Lost deposit unknown - enter actual fee"
@@ -1956,6 +1926,7 @@ function UI:RefreshLedgerDetail()
     self.displayedListing=c
     self.ledgerLink:SetText(c and (c.same and "Use listing" or (c.replaceID and "Replace link" or "Link listing")) or "Link listing")
     self.ledgerCandidateLabel:SetText(c and (self.ledgerCandidateIndex.."/"..#candidates.."  "..listingText(c.id,c.qty,c.buyout)) or "No matching listing. Refresh owned listings.")
-    if #candidates>1 then self.ledgerCandidate:Enable() else self.ledgerCandidate:Disable() end
+    visible(self.ledgerCandidate,#candidates>1)
+    visible(self.ledgerLink,c)
     if c then self.ledgerLink:Enable() else self.ledgerLink:Disable() end
 end

@@ -414,8 +414,24 @@ function L:AuctionStatus(id,status,origin)
         a=d and d.ignoredAuctions and d.ignoredAuctions[id]
     end
     if not a or a.status=="Reconciled" then return false end
-    -- Do not let a stale owned list reverse a terminal event.
-    if a.status=="Cancelled" or a.status=="Expired" or a.status=="Returned (manual)" then return false end
+    -- A removal event can precede the sold row. Require the exact ID
+    -- and preserve manual returns, partial returns and reallocated stock.
+    if returned(a) then
+        if status~="Sold - record proceeds" or a.status=="Returned (manual)"
+            or a.qty~=(a.originalQty or a.qty) or (a.lastOwnedQty or a.qty)<a.qty
+            or (p and self:AvailableToLink(p)<a.qty) then return false end
+        if p then
+            for i=#p.sales,1,-1 do
+                local entry=p.sales[i]
+                if entry.auctionID==id and entry.kind=="deposit" and entry.source=="auto" then
+                    p.lostFees=math.max(0,p.lostFees-entry.fee)
+                    table.remove(p.sales,i)
+                    a.lostDeposit,a.depositRecorded=nil,nil
+                end
+            end
+        end
+        a.depositNeedsReview=nil
+    end
     if a.status=="Sold - record proceeds" and status~=a.status then return false end
     if status=="Sold - record proceeds" then
         a.soldSeenAt=a.soldSeenAt or time()
@@ -493,13 +509,22 @@ function L:SyncOwned(authoritative)
         if not valid or not complete then return false end
     end
     if not authoritative and #rows==0 then return false end
-    local byItem,owned={},{}
+    local byItem,owned,unlinkedSold={},{},{}
     local previous={}
     if d.owned and d.owned.marketKey==FF.marketKey then
         for _,r in ipairs(d.owned.rows or {}) do previous[r.id]=r end
     end
     for _,r in ipairs(rows) do
-        if positive(r.auctionID) and positive(r.quantity) and r.itemKey and positive(r.itemKey.itemID)
+        if positive(r.auctionID) and r.status==1 then
+            -- Sold rows can have zero remaining quantity or no item key.
+            local lot=self:FindAuction(r.auctionID)
+            if lot or self:IsIgnoredAuction(r.auctionID) then
+                self:AuctionStatus(r.auctionID,"Sold - record proceeds","owned")
+            elseif r.itemKey and positive(r.itemKey.itemID) and (r.itemKey.itemSuffix or 0)==0
+                and (r.itemKey.battlePetSpeciesID or 0)==0 then
+                unlinkedSold[r.itemKey.itemID]=true
+            end
+        elseif positive(r.auctionID) and positive(r.quantity) and r.itemKey and positive(r.itemKey.itemID)
             and (r.itemKey.itemSuffix or 0)==0 and (r.itemKey.battlePetSpeciesID or 0)==0 then
             local id=r.itemKey.itemID
             local p,a=self:FindAuction(r.auctionID)
@@ -508,9 +533,6 @@ function L:SyncOwned(authoritative)
                 if positive(r.buyoutAmount) and a.status=="Listed" then
                     a.buyout=r.unitPrice and r.unitPrice*(a.originalQty or a.qty) or r.buyoutAmount
                 end
-                if r.status==1 then self:AuctionStatus(r.auctionID,"Sold - record proceeds") end
-            elseif self:IsIgnoredAuction(r.auctionID) and r.status==1 then
-                self:AuctionStatus(r.auctionID,"Sold - record proceeds")
             end
             if r.status==0 then
                 local old=previous[r.auctionID]
@@ -523,7 +545,7 @@ function L:SyncOwned(authoritative)
             end
         end
     end
-    d.owned={at=time(),rows=owned,marketKey=FF.marketKey}
+    d.owned={at=time(),rows=owned,unlinkedSold=unlinkedSold,marketKey=FF.marketKey}
     -- Match by item ID, preferring AH purchases, oldest first. Never allocate more
     -- than the recorded remaining stock, or arbitrarily split one auction
     -- between purchase lots. If extra native stock exists, show it separately.
@@ -630,6 +652,7 @@ function L:Groups()
         g.lostFees=g.lostFees+(p.lostFees or 0)
         for _,a in ipairs(p.auctions or {}) do
             byAuction[a.id]=a
+            if a.status=="Sold - record proceeds" and positive(a.qty) then g.awaiting=(g.awaiting or 0)+a.qty end
             if a.depositNeedsReview and not a.depositRecorded then g.depositReview=g.depositReview+1 end
         end
         g.remaining=g.remaining+self:Remaining(p)
@@ -647,7 +670,14 @@ function L:Groups()
         end
         g.status=g.missing>0 and (g.missing.." not tracked") or (g.owned.qty>0 and "Listed" or
             (g.remaining==0 and "Sold" or (g.owned.known and "In stock" or "Not checked")))
-        if g.missing==0 then
+        local snapshot=d.owned
+        if g.awaiting and g.remaining>0 then
+            g.status=g.awaiting==g.remaining and "Sold - awaiting mail" or (g.awaiting.." sold - mail pending")
+        elseif g.remaining>g.owned.qty and snapshot and snapshot.unlinkedSold
+            and snapshot.unlinkedSold[g.itemID] and not g.vendor and not g.explicitListing then
+            g.verifySold=true
+            g.status="AH sale - verify"
+        elseif g.missing==0 then
             local check,listed,returned=false,false,false
             for _,p in ipairs(g.lots) do
                 local st=self:Status(p)
@@ -952,7 +982,10 @@ f:SetScript("OnEvent",function(_,event,a,b,c)
     elseif event=="AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" and c then
         if a==4 then changed=L:AuctionStatus(c,"Sold - record proceeds","notification")
         elseif a==5 then changed=L:AuctionStatus(c,"Expired")
-        elseif a==1 then changed=L:AuctionStatus(c,"Cancelled") end
+        elseif a==1 then
+            -- Removal alone does not distinguish a cancellation from a sale.
+            changed=L:AuctionStatus(c,"Unknown - verify")
+        end
     elseif event=="OWNED_AUCTIONS_UPDATED" then
         changed=L:SyncOwned(true)
         -- Missing from the owned list is NOT proof of sale or cancellation.

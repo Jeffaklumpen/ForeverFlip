@@ -1,7 +1,7 @@
 ## Interface: 16001, 16002
 ## Title: ForeverFlip
 ## Notes: Auction House flip finder and local market history for WoW Forever.
-## Version: 0.7.17-alpha
+## Version: 0.7.18-alpha
 ## SavedVariables: ForeverFlipDB
 ## SavedVariablesPerCharacter: ForeverFlipCharacterDB
 ## OptionalDeps: OneForAll
@@ -14,6 +14,5 @@ Deposits.lua
 Mail.lua
 Buy.lua
 UI.lua
-Targeted.lua
 Scanner.lua
 Launchers.lua
