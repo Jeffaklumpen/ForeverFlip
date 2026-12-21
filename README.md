@@ -2,7 +2,11 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.7.18-alpha** puts Full scan above a wider Discover list. Both tables use subtle column dividers. More options separates **Manage listing** from **Sale or fee**.
+**Version 0.7.19-alpha** adds **Past profit** to Discover. Hover over the row to see the number of units sold and total realized net profit for that item on this character. The marker uses the current My Flips history across AH and vendor sales, including recorded losses and fees. Pending mail and estimated resale values do not count. Neither the score nor the sort order changes.
+
+Buy and Review wait for the Auction House when it is busy. Each price check can retry the search once after 12 seconds without progress. Additional listings extend the wait up to 60 seconds per phase. A matching response and a complete price list are required. The addon reuses a matching search started by the native panel when detected. You still confirm every purchase in WoW.
+
+Full scan sits Full scan above a wider Discover list. Both tables use subtle column dividers. More options separates **Manage listing** from **Sale or fee**.
 
 A linked auction marked sold appears as **Sold - awaiting mail**. Sold counts include these units. Profit and sale income update once a paid invoice matches or you record the actual amount manually. **AH sale - verify** means an unlinked sale of the same item needs checking. Refresh listings on the Auctions tab to update older entries.
 

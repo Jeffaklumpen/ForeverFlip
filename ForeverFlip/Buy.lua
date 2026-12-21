@@ -6,7 +6,9 @@ local M,T,L=FF.Market,FF.Trading,FF.Ledger
 local B={}
 FF.Buy=B
 local frame=CreateFrame("Frame")
-local searchEvents={ITEM_SEARCH_RESULTS_UPDATED=true,ITEM_SEARCH_RESULTS_ADDED=true,
+local IDLE,MAX_SEARCH=12,60
+local searchEvents={ITEM_SEARCH_RESULTS_RECEIVED=true,COMMODITY_SEARCH_RESULTS_RECEIVED=true,
+    ITEM_SEARCH_RESULTS_UPDATED=true,ITEM_SEARCH_RESULTS_ADDED=true,
     COMMODITY_SEARCH_RESULTS_UPDATED=true,COMMODITY_SEARCH_RESULTS_ADDED=true}
 local function ready()
     return C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady
@@ -52,6 +54,9 @@ local function hookQueries()
     for _,method in ipairs({"SendBrowseQuery","SendSearchQuery","SendSellSearchQuery",
         "SearchForItemKeys","SearchForFavorites","ReplicateItems"}) do
         if type(C_AuctionHouse[method])=="function" then pcall(hooksecurefunc,C_AuctionHouse,method,function(...)
+            if B.opening and method=="SendSearchQuery" and keyEquals((...),B.opening.key) then
+                B.opening.nativeRequested=true
+            end
             if B.active and not B.sending then
                 B:End("Another auction search started. Recheck before buying.")
             end
@@ -133,6 +138,16 @@ local function hookPurchases()
         end)
     end
 end
+local function searchMessage(message)
+    if B.message==message then return end
+    B.message=message
+    if FF.UI and FF.UI.RefreshReview then FF.UI:RefreshReview() end
+end
+local function query(s,now)
+    s.at,s.eventAt,s.pageCount,s.progressCount=now,nil,nil,nil
+    s.started=s.started or now
+    return send("SendSearchQuery",s.key,{{sortOrder=0,reverseSort=false},{sortOrder=1,reverseSort=false}},s.phase=="search")
+end
 function B:Start(op,direct)
     if self.active then self:Cancel() end
     self.nativeSummary=nil
@@ -148,11 +163,12 @@ function B:Start(op,direct)
     self.interested[op.id]=op
     local key=C_AuctionHouse.MakeItemKey(op.id)
     self.active={op=op,key=key,phase="searchSend",at=GetTime(),direct=direct==true and not op.overLimit}
-    self.message="Checking live listings..."
+    local canSearch=ready()
+    self.message=canSearch and "Checking live listings..." or "Waiting for Auction House..."
     notify()
-    if ready() then
+    if canSearch then
         self.active.phase="search"
-        return send("SendSearchQuery",key,{{sortOrder=0,reverseSort=false},{sortOrder=1,reverseSort=false}},true)
+        return query(self.active,GetTime())
     end
     return true -- wait briefly for permitted search API
 end
@@ -204,6 +220,14 @@ local function nativeFrame(s)
     local h=house()
     if not h then return end
     return s.kind=="commodity" and h.CommoditiesBuyFrame or h.ItemBuyFrame
+end
+local function panelMatches(s)
+    local f=nativeFrame(s)
+    if not f or not f:IsShown() then return false end
+    if s.kind=="commodity" then
+        return f.BuyDisplay and f.BuyDisplay.GetItemID and f.BuyDisplay:GetItemID()==s.op.id
+    end
+    return not f.itemKey or keyEquals(f.itemKey,s.key)
 end
 local function dialog(s)
     local h=house()
@@ -286,17 +310,23 @@ function B:Action(auto)
     if not h.SelectBrowseResult then self:End("Native buy panel unavailable. Search this item manually."); return false end
     if not ready() then self.message="Auction searches busy. Click again when ready."; notify(); return false end
     s.phase,s.at,s.eventAt,s.plan="nativeSearch",GetTime(),nil,p
+    s.started,s.retried,s.pageCount,s.progressCount=s.at,nil,nil,nil
     self.message="Verifying the native buy panel..."
+    self.opening=s
     self.sending=true
     local ok,why=pcall(h.SelectBrowseResult,h,{itemKey=s.key,minPrice=p.cap,totalQuantity=p.qty})
+    self.opening=nil
     self.sending=false
     if not ok then self:End("Could not open the native buy panel."); if FF.Print then FF:Print(tostring(why)) end; return false end
     if not nativeFrame(s) then self:End("Native buy panel unavailable."); return false end
     self.nativeSummary=summary(s,p)
     notify()
-    -- Fresh native search once the panel is shown so the native quantity
-    -- widget receives its normal COMMODITY_SEARCH_RESULTS_RECEIVED event.
-    return send("SendSearchQuery",s.key,{{sortOrder=0,reverseSort=false},{sortOrder=1,reverseSort=false}},false)
+    -- SelectBrowseResult may already have requested this exact key.
+    if s.nativeRequested or s.eventAt then return true end
+    if ready() then return query(s,GetTime()) end
+    s.waitingNative=true
+    searchMessage("Waiting for Auction House...")
+    return true
 end
 local function abortQuote(s,message)
     if s.badQuote then return end
@@ -322,12 +352,30 @@ function B:Tick()
         if now-s.at>15 then self:End("Auction search busy. Try again."); return end
         if ready() then
             s.phase,s.at="search",now
-            send("SendSearchQuery",s.key,{{sortOrder=0,reverseSort=false},{sortOrder=1,reverseSort=false}},true)
+            searchMessage("Checking live listings...")
+            query(s,now)
         end
     elseif s.phase=="search" or s.phase=="nativeSearch" then
-        if now-s.at>20 then self:End("Live search timed out. Try again."); return end
+        local native=s.phase=="nativeSearch"
+        if not house() or (native and (dialog(s) or (now-s.started>3 and not panelMatches(s)))) then
+            self:End("Buy panel changed. Recheck before buying."); return
+        end
+        if now-s.started>=MAX_SEARCH then
+            self:End("Live results still incomplete. Recheck before buying."); return
+        end
+        if s.waitingNative and not s.eventAt then
+            if ready() then
+                s.waitingNative=nil
+                searchMessage("Verifying the native buy panel...")
+                query(s,now)
+            elseif now-s.at>=15 then self:End("Auction House busy. Try again.") end
+            return
+        end
+        -- Never trust a cached result before a matching response for this phase.
+        -- After that, poll the result count in case a page event is missed.
         if s.eventAt and now-s.eventAt>=0.25 then
             if full(s) then
+                if native and not panelMatches(s) then return end
                 local p,err=build(s)
                 if not p then self:End(err); return end
                 if s.phase=="search" then
@@ -347,7 +395,8 @@ function B:Tick()
                     local ok,msg=setNativeSelection(s,p)
                     if not ok then
                         self.message=msg
-                        if now-s.eventAt>3 then self:End(msg) else notify() end
+                        s.selectAt=s.selectAt or now
+                        if now-s.selectAt>3 then self:End(msg) else notify() end
                         return
                     end
                     s.phase,s.at,s.eventAt="native",now,nil
@@ -355,19 +404,39 @@ function B:Tick()
                     notify()
                     if FF.UI and FF.UI.ShowNativeGuard then FF.UI:ShowNativeGuard() end
                 end
-            elseif ready() then
-                s.eventAt=nil
-                if s.kind=="commodity" then send("RequestMoreCommoditySearchResults",s.op.id)
-                else send("RequestMoreItemSearchResults",s.key) end
+                return
             end
+            local C=C_AuctionHouse
+            local count=s.kind=="commodity" and C.GetNumCommoditySearchResults(s.op.id) or C.GetNumItemSearchResults(s.key)
+            if count and (not s.progressCount or count>s.progressCount) then
+                s.progressCount,s.at=count,now
+            end
+            if count and (not s.pageCount or count>s.pageCount) then
+                if ready() then
+                    s.pageCount=count
+                    searchMessage("Loading more listings ("..count.." received)...")
+                    if s.kind=="commodity" then send("RequestMoreCommoditySearchResults",s.op.id)
+                    else send("RequestMoreItemSearchResults",s.key) end
+                    return
+                end
+                searchMessage("Waiting for Auction House...")
+            end
+        end
+        if now-s.at>=IDLE then
+            if s.retried then
+                self:End(native and "WoW buy panel did not update. Check prices again." or "No complete live prices after retry. Try again.")
+            elseif ready() then
+                s.retried=true
+                searchMessage("Checking live prices again (1/1)...")
+                query(s,now)
+            elseif now-s.at>=IDLE+15 then self:End("Auction House busy. Try again.")
+            else searchMessage("Waiting for Auction House...") end
         end
     elseif s.phase=="review" then
         if now-s.at>30 then self:End("Review expired. Check live prices again.")
         elseif s.direct and ready() then s.direct=nil; self:Action(true) end
     elseif s.phase=="native" then
-        local f=nativeFrame(s)
-        if not f or not f:IsShown() or (s.kind=="commodity" and (not f.BuyDisplay or f.BuyDisplay:GetItemID()~=s.op.id))
-            or (s.kind=="item" and f.itemKey and not keyEquals(f.itemKey,s.key)) then
+        if not panelMatches(s) then
             self:End("Native panel changed. Recheck before buying."); return
         end
         if s.quote and not dialog(s) and s.quote.at and now-s.quote.at>15 then s.quote=nil end
@@ -382,9 +451,7 @@ function B:Tick()
             if not p then
                 -- Clear our own previously prepared quantity when no profitable
                 -- units remain; do not touch protected buy buttons.
-                if s.kind=="commodity" and f.BuyDisplay and f.BuyDisplay.SetQuantitySelected then
-                    pcall(f.BuyDisplay.SetQuantitySelected,f.BuyDisplay,0)
-                end
+                clearPrepared(s)
                 self:End(err.." Do not buy."); return
             end
             if not coveredBy(s.riskApproval,p) then
@@ -462,8 +529,15 @@ frame:SetScript("OnEvent",function(_,event,a,b)
         B:End(s.phase=="native" and "WoW blocked quote cancellation. Cancel the native dialog manually. Do NOT confirm."
             or "WoW blocked an action. Do not buy until verified.")
     elseif searchEvents[event] and (s.phase=="search" or s.phase=="nativeSearch" or s.phase=="native") then
-        if event:find("COMMODITY",1,true) and a==s.op.id then s.kind="commodity";s.eventAt=GetTime()
-        elseif event:find("ITEM",1,true) and keyEquals(a,s.key) then s.kind="item";s.eventAt=GetTime() end
+        local kind
+        if event:find("COMMODITY",1,true) and a==s.op.id then kind="commodity"
+        elseif event:find("ITEM",1,true) and keyEquals(a,s.key) then kind="item" end
+        if kind and (not s.kind or kind==s.kind) then
+            s.kind=kind
+            s.waitingNative=nil
+            if s.phase=="native" then s.eventAt=GetTime()
+            elseif not s.eventAt then s.eventAt=GetTime(); s.at=s.eventAt end
+        end
     elseif s.phase=="native" and s.kind=="commodity" and event=="COMMODITY_PRICE_UPDATED" then
         local d=dialog(s)
         if not d then return end -- quote not associated with this handoff

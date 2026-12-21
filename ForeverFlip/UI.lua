@@ -252,10 +252,17 @@ function UI:ResolveItem(r, request)
     return M.DisplayName(name, r.id), usableIcon(icon) and icon or "Interface\\Icons\\INV_Misc_QuestionMark", ready
 end
 
+function UI:UpdateProfitMarker(row)
+    local history=row.result and self.profitHistory and self.profitHistory[row.result.id]
+    row.detail:SetWidth(history and 155 or 245)
+    if history then row.pastProfit:Show() else row.pastProfit:Hide() end
+end
+
 function UI:UpdateRowItem(row, request)
     local r = row.result
     if not r then return end
     local name, icon = self:ResolveItem(r, request)
+    self:UpdateProfitMarker(row)
     row.itemName:SetText(name)
     row.icon:SetTexture(icon)
     row.detail:SetText((r.vendor and "VENDOR" or "AH").."  |  "..r.category)
@@ -301,6 +308,7 @@ function UI:BuildTradeTooltip()
     f.activityHint:SetWordWrap(true); f.activityHint:SetHeight(43)
     f.source=text(f,"",16,-463,358,11,C.muted)
     f.source:SetWordWrap(true); f.source:SetHeight(34)
+    f.history=text(f,"",16,-533,358,14,C.green,"LEFT",true)
     f.footer=text(f,"Hold Shift: score details  |  Click: live prices",16,-512,358,12,C.goldBright)
     f:Hide()
     self.tradeTooltip=f
@@ -460,6 +468,12 @@ function UI:ShowTradeTooltip(row)
     f.itemName:SetText(name)
     f.itemIcon:SetTexture(icon)
     f.itemMeta:SetText("AH  |  "..(r.samples or 0).." price scans"..(r.saleCapped and "  |  Sale cap" or ""))
+    local history=self.profitHistory and self.profitHistory[r.id]
+    f:SetHeight(history and 563 or 536)
+    if history then
+        f.history:SetText("My Flips   |   "..history.sold.." sold   |   +"..money(history.profit).." net")
+        f.history:Show()
+    else f.history:Hide() end
     f.net:SetText("+"..money(r.net))
     f.quantity:SetText(tostring(r.units).." units")
     f.stockLimit:SetText(r.smartLimit and (r.smartLimit.." units"..((r.held or 0)>0 and (" | "..r.held.." held") or "")) or "-")
@@ -638,6 +652,7 @@ function UI:Build()
         row.icon:SetTexCoord(.07,.93,.07,.93)
         row.itemName=text(row,"",58,-8,245,15,C.text)
         row.detail=text(row,"",58,-29,245,12,C.muted)
+        row.pastProfit=text(row,"Past profit",215,-29,88,12,C.green,"RIGHT",true)
         row.cells={}
         for j=2,#columns do
             local col=columns[j]
@@ -669,7 +684,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.7.18-alpha",29,-810,260,14,C.muted)
+    text(f,"0.7.19-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:SwitchTab("discover")
@@ -1275,7 +1290,18 @@ function UI:RefreshLedger()
     local stats=l:Stats()
     local groups=l:Groups()
     local remaining,sold,missing=0,0,0
-    for _,g in ipairs(groups) do remaining=remaining+g.remaining-(g.awaiting or 0); sold=sold+g.sold+(g.awaiting or 0); missing=missing+g.missing end
+    -- Use the same realized net as My Flips, across all lots and both routes.
+    self.profitHistory={}
+    for _,g in ipairs(groups) do
+        remaining=remaining+g.remaining-(g.awaiting or 0)
+        sold=sold+g.sold+(g.awaiting or 0)
+        missing=missing+g.missing
+        if g.sold>0 and g.profit>0 then
+            self.profitHistory[g.itemID]={sold=g.sold,profit=g.profit}
+        end
+    end
+    for _,row in ipairs(self.rows or {}) do self:UpdateProfitMarker(row) end
+    if self.hoverRow then self:ShowTradeTooltip(self.hoverRow) end
     self.ledgerStats[1]:SetText(tostring(remaining))
     self.ledgerStats[2]:SetText(money(stats.invested))
     self.ledgerStats[3]:SetText(signedMoney(stats.realized))

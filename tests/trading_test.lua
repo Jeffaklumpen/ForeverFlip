@@ -370,3 +370,100 @@ local live=T.Plan(result,{{qty=2,total=200},{qty=5,total=600},{qty=20,total=3000
 assert(live.qty==4 and live.cost==440 and live.net==160)
 assert(not T.Plan(result,{{qty=20,total=3000}},vs,445))
 print("Mixed AH and vendor stock, live tier limits and break-even guards passed")
+
+-- A cached complete book or another item cannot advance a fresh request.
+dialogVisible=false
+mode="commodity"
+local C=C_AuctionHouse
+local allowed=true
+C.IsThrottledMessageSystemReady=function() return allowed end
+local function advance(dt) clock=clock+dt; B:Tick() end
+local start=#calls
+allowed=false
+assert(B:Start(vop) and B.active.phase=="searchSend")
+advance(5)
+assert(#calls==start)
+allowed=true
+tick()
+event("COMMODITY_SEARCH_RESULTS_UPDATED",99)
+advance(11)
+assert(B.active.phase=="search" and #calls==start+1)
+allowed=false
+advance(2)
+assert(#calls==start+1 and B.message:find("Waiting"))
+allowed=true
+tick()
+assert(B.active.retried and #calls==start+2)
+advance(13)
+assert(not B.active and #calls==start+2)
+-- A single retry can recover a missing first event.
+assert(B:Start(vop))
+advance(13)
+event("COMMODITY_SEARCH_RESULTS_RECEIVED",1)
+tick()
+assert(B.active.phase=="review")
+-- Pages keep arriving beyond 20 seconds. One page request per count,
+-- even when duplicate notifications arrive. Final event may be missing.
+local complete,n,pages=false,1,0
+local oldCount=C.GetNumCommoditySearchResults
+C.HasFullCommoditySearchResults=function() return complete end
+C.GetNumCommoditySearchResults=function() return complete and oldCount() or n end
+C.RequestMoreCommoditySearchResults=function(id) assert(id==1); pages=pages+1 end
+assert(B:Start(vop))
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1)
+tick()
+for i=2,4 do
+    event("COMMODITY_SEARCH_RESULTS_ADDED",1)
+    advance(4)
+    assert(pages==i-1)
+    n=i
+    advance(5)
+    assert(pages==i and not B.active.retried)
+end
+complete=true
+tick()
+assert(B.active.phase=="review")
+-- Already requested by the native frame: do not send a duplicate.
+function hooksecurefunc(t,name,hook)
+    local original=t[name]
+    t[name]=function(...) original(...); hook(...) end
+end
+assert(B:Start(vop))
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+function AuctionHouseFrame:SelectBrowseResult(r) C.SendSearchQuery(r.itemKey,{},false) end
+start=#calls
+assert(B:Action() and #calls==start+1)
+advance(13)
+assert(#calls==start+2 and B.active.phase=="nativeSearch")
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(B.active.phase=="native" and selectedQty==6)
+assert(B:Start(vop))
+event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()
+assert(B:Action())
+start=#calls
+dialogVisible=true
+advance(13)
+assert(not B.active and #calls==start and protectedCalls==0)
+dialogVisible=false
+assert(B:Start(vop))
+event("AUCTION_HOUSE_CLOSED")
+advance(15)
+assert(not B.active and #calls==start+1)
+print("Throttling, bounded retry, late pages, native search reuse and cancellation passed")
+
+mode="item"
+FF.settings={minSold=0,minProfit=1,maxSpend=100000,minROI=5}
+assert(B:Start(vop))
+advance(13)
+event("ITEM_SEARCH_RESULTS_UPDATED",{itemID=1,itemSuffix=5})
+tick()
+assert(B.active.phase=="search")
+event("ITEM_SEARCH_RESULTS_UPDATED",key)
+tick()
+assert(B.active.phase=="review")
+assert(B:Action())
+AuctionHouseFrame.ItemBuyFrame.itemKey={itemID=2}
+start=#calls
+advance(13)
+assert(not B.active and #calls==start and protectedCalls==0)
+print("Item retry, mismatched key and native panel change passed")
