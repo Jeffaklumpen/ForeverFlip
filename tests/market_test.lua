@@ -193,6 +193,7 @@ do
     function time() return now end
     function GetTime() return now end
     function UnitFactionGroup() return "Horde" end
+    function UnitName() return "Player" end
     function GetCurrentRegion() return 3 end
     function CreateFrame()
         frame={RegisterEvent=function() end,SetScript=function(self,k,v) self[k]=v end}
@@ -206,7 +207,8 @@ do
     C_AuctionHouse={
         ReplicateItems=noop,GetNumReplicateItems=function() return #rows end,
         GetReplicateItemInfo=function(i)
-            return "Ore",nil,1,1,nil,nil,nil,nil,nil,rows[i+1][1],nil,nil,nil,nil,nil,nil,42
+            local r=rows[i+1]
+            return "Ore",nil,r[3] or 1,1,nil,nil,nil,nil,nil,r[1]*(r[3] or 1),nil,nil,nil,r[4],r[5],0,42,r[6]
         end,
         GetReplicateItemTimeLeft=function(i) return rows[i+1][2] end,
         GetTimeLeftBandInfo=function(b) return ({1800,7200,43200})[b] end
@@ -225,7 +227,39 @@ do
     equal(scan({{100,3},{100,1},{200,2}}),0)
     equal(scan({{200,3},{300,2}}),0)
     equal(scan({{300,2}}),1)
+    scan({{100,3,100,"Seller"},{200,2}})
+    local first=now-1
+    scan({{100,3,73,"Seller"},{200,2}})
+    local day,hour=M.ScanSales(app.market,42,now)
+    equal(day,27);equal(hour,27)
+    scan({{100,3,70,"Seller"},{200,2}})
+    day,hour=M.ScanSales(app.market,42,now)
+    equal(day,30);equal(hour,30)
+    equal(select(2,M.ScanSales(app.market,42,first+3601)),3)
+    equal(M.ScanSales(app.market,42,first+86401),3)
+    scan({{100,3,65,"Other"}})
+    scan({{100,4,50,"Other"}})
+    scan({{100,4,30,"Other"},{100,4,10,"Other"}})
+    scan({{100,4,20,"Other"}})
+    scan({{100,4,19,"Other"},{300,4,10,"Third"}})
+    scan({{100,4,18,"Player","Player-Realm"}})
+    scan({{100,4,16,"Player","Player-Realm"}})
+    scan({{100,4,16,"Unknown"}})
+    scan({{100,4,15,"Unknown"}})
+    scan({{100,4,15}})
+    scan({{100,4,14}})
+    scan({{100,4,13,"Seller"}})
+    scan({{100,4,12,"Seller",nil,false}})
+    scan({{100,4,11,"Seller"}})
+    scan({{200,4,10,"Seller"}})
+    day,hour=M.ScanSales(app.market,42,now)
+    equal(day,30);equal(hour,0)
+    scan({{200,4,10,"Seller"}})
+    equal(M.ScanSales(app.market,42,now),30)
+    equal(M.ScanSales(app.market,42,now+86400),0)
     C_AuctionHouse.GetReplicateItemTimeLeft=nil
+    scan({{200,4,9,"Seller"}})
+    equal(M.ScanSales(app.market,42,now),30)
     equal(scan({{100,3},{200,3}}),0)
     equal(scan({{200,3}}),0)
 end

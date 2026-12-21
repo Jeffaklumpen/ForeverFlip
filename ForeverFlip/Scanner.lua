@@ -185,7 +185,7 @@ end
 
 local function addRow(s, index)
     local name, _, count, quality, _, _, _, _, _, buyout,
-        _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
+        _, _, _, owner, ownerFull, status, itemID, complete = C_AuctionHouse.GetReplicateItemInfo(index)
     if type(buyout) ~= "number" then return false end
     if buyout <= 0 then return true end
     if type(itemID) ~= "number" or itemID < 1 then return false end
@@ -214,6 +214,25 @@ local function addRow(s, index)
     local unit=math.ceil(buyout/count)
     if item and not M.IsEquipment(meta.category) and (not item.lowPrice or unit<=item.lowPrice) then
         local untilAt=s.requestTime+minimumTime(index)
+        -- Keep only unambiguous sellers at the current cheapest price.
+        -- A second stack by that seller makes a partial fill indistinguishable
+        -- from cancelling one stack. Unknown sellers cannot be matched.
+        if item.lowPrice~=unit then item.lowStacks=nil; item.unknownSeller=nil end
+        local seller=ownerFull and ownerFull~="" and ownerFull or owner
+        if type(seller)~="string" or seller=="" or seller==UNKNOWN or seller==UNKNOWNOBJECT
+            or seller=="Unknown" or seller=="?" or not s.player then
+            item.unknownSeller=true
+            item.lowStacks=nil
+        elseif not item.unknownSeller and seller:match("^[^-]+")~=s.player then
+            local stacks=item.lowStacks or {}
+            item.lowStacks=stacks
+            if stacks[seller]~=nil or complete==false or (status and status~=0)
+                or buyout~=unit*count or untilAt<=s.requestTime or count%1~=0 then
+                stacks[seller]=false
+            else
+                stacks[seller]={qty=count,minimum=untilAt-s.requestTime}
+            end
+        end
         item.lowUntil=item.lowPrice==unit and math.min(item.lowUntil,untilAt) or untilAt
         item.lowPrice=unit
     end
@@ -295,7 +314,7 @@ function FF:StartScan(mode)
         return
     end
     lastAttempt = now
-    scan = { phase = "waiting", started = GetTime(), requestTime = now, book = {}, retry = {},
+    scan = { phase = "waiting", player = UnitName and UnitName("player"), started = GetTime(), requestTime = now, book = {}, retry = {},
         includedRows = 0, skippedGear = 0, unknownGear = {}, gearRows = {} }
     self:SetStatus("Requesting auction data (full scan)...")
     local ok, err = pcall(C_AuctionHouse.ReplicateItems)

@@ -355,10 +355,49 @@ function M.PossibleSold(previous,current,now)
     return math.max(0,math.min(M.Total(previous)-M.Total(current),previous.levels[previous.lowPrice] or 0))
 end
 
+-- Replicate has no durable ID. Require a partial fill at an unchanged
+-- best price, without a newer time band, and corroborating supply loss.
+local function partialFills(old,new,now)
+    if not new or old.hasOwn or new.hasOwn or not old.lowStacks or not new.lowStacks
+        or old.lowPrice~=new.lowPrice or not old.observedAt or not new.observedAt then return 0 end
+    local low=old.lowPrice
+    local drop=old.levels[low]-new.levels[low]
+    if drop<=0 then return 0 end
+    local units=0
+    for seller,before in pairs(old.lowStacks) do
+        local after=new.lowStacks[seller]
+        if before and after and before.qty>after.qty and after.qty>0
+            and after.minimum<=before.minimum and old.observedAt+before.minimum>now+60 then
+            units=units+before.qty-after.qty
+        end
+    end
+    return math.max(0,math.min(units,drop,M.Total(old)-M.Total(new)))
+end
+
+-- Keep only positive intervals, independent of the capped price history.
+-- If an interval straddles the cutoff, its sales may predate the window.
+function M.ScanSales(market,id,now)
+    local day,hour=0,0
+    local fills=market and market.scanFills
+    for _,event in ipairs(fills and fills[id] or {}) do
+        if event.finish<=now and event.start>=now-86400 then
+            day=day+event.qty
+            if event.start>=now-3600 then hour=hour+event.qty end
+        end
+    end
+    return day,hour
+end
+
 function M.Record(market, book, now, scope)
     local possibleSales,possibleTotal={},0
     local old = market.latest
     if old and now <= old.at then return false end
+    local fills=market.scanFills or {}
+    market.scanFills=fills
+    for id,events in pairs(fills) do
+        while events[1] and events[1].start<now-86400 do table.remove(events,1) end
+        if #events==0 then fills[id]=nil end
+    end
     local dt = old and (now - old.at) or 0
     local ids = {}
     for id in pairs(book) do ids[id] = true end
@@ -387,6 +426,12 @@ function M.Record(market, book, now, scope)
             -- Require a net supply drop and no new cheaper tier. Never book
             -- this as personal income or add it to the external daily volume.
             if scope=="all" and old.scope=="all" then
+                local units=partialFills(previous,current,now)
+                if units>0 then
+                    local events=fills[id] or {}
+                    fills[id]=events
+                    events[#events+1]={start=previous.observedAt,finish=now,qty=units}
+                end
                 local n=M.PossibleSold(previous,current,now)
                 if n>0 then
                     row.possibleSold=n

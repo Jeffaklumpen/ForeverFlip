@@ -2,13 +2,14 @@
 
 An experimental Auction House flip finder for World of Warcraft: Forever, covering multiple item categories with local price history.
 
-**Version 0.8.2-alpha** separates hourly and daily confirmed sales and fixes the Settings highlight.
+**Version 0.8.3-alpha** uses Full Scan observations alongside hourly and daily API counts. Personal sales are excluded from these local counts.
 
 - **Minimize** returns to the underlying game window. Click the small **ForeverFlip** button at the top to resume.
 - **Max quantity** hides AH and vendor plans above your limit. Zero or blank disables the filter. Review rechecks complete live listings and updates or removes the row until a new full scan. Incomplete searches leave the row intact.
 - **Profit** shows realized net profit for this character over 7 days, 30 days or all recorded history. Each period starts at zero. Points use the time the ledger recorded each sale or lost fee. Purchases are charged as units sell. Undoing or deleting an entry updates the graph.
 - **Confirmed sold (24h)** shows the provider’s raw high-confidence count, with coverage in parentheses for incomplete days. **Confirmed sold (1h)** shows the latest API hour while the snapshot is less than an hour old. A dash means unavailable. Zero means no confirmed units in the available data.
-- **You** shows this character’s tracked AH units separately because the market count may include them. The 1h and 24h windows use the first observed sold status or notification, falling back to invoice arrival when only sale mail is available. The actual purchase can be earlier. Manual amounts alone, vendor sales and disappearing listings do not count.
+- **Scan** shows likely partial purchases from consecutive Full Scans, separate from API counts to avoid double counting. Only intervals fully inside the last hour or day qualify. An absent Scan value means no qualifying observation. It does not imply zero market activity.
+- Scans 5 minutes to 2 hours apart must show one stack from the same identifiable seller at the same lowest unit price shrinking before possible expiry. The remaining time band cannot increase. The count is capped by both the drop at that price and the total supply drop. Ambiguous stacks, the current character, gear and missing timing data are excluded. There is no persistent auction ID, so a cancellation followed by a similar listing can still look like a sale. The score and personal ledger are unchanged.
 - The tooltip keeps only **Est. sold / min** from the estimates. This is the daily estimate divided by 1,440. Fast estimates show **Uncertain** when confirmation is weak, data is over 12 hours old or the last reported sale was over six hours ago.
 - **Possibly sold** is a separate local estimate. The entire cheapest price tier must disappear before its earliest plausible expiry, with lower total supply and no cheaper replacement. The count is capped by the net supply drop. This requires usable time bands and comparable scans or a complete live check. A cancellation can look the same. These units never increase imported totals, Score or My Flips income.
 

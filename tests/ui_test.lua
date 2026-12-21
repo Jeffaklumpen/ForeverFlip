@@ -672,6 +672,15 @@ assert(U:Apply() and U.results[1].units==2)
 U.rows[1]:Run("OnEnter")
 assert(U.tradeTooltip.confirmed:GetText()=="200" and U.tradeTooltip.confirmedHour:GetText()=="7")
 U.rows[1]:Run("OnLeave")
+FF.market.scanFills={[1]={{start=now-900,finish=now,qty=3},{start=now-7200,finish=now-6000,qty=4}}}
+U.rows[1]:Run("OnEnter")
+assert(U.tradeTooltip.confirmed:GetText()=="200  |  Scan 7" and U.tradeTooltip.confirmedHour:GetText()=="7  |  Scan 3")
+U.rows[1]:Run("OnLeave")
+FF.DemandImport.items[1].sure1=nil
+U.rows[1]:Run("OnEnter")
+assert(U.tradeTooltip.confirmedHour:GetText()=="Scan 3")
+FF.market.scanFills=nil
+U.rows[1]:Run("OnLeave")
 local op=U.results[1]
 local live={{qty=70,total=7000},{qty=30,total=6000}}
 local plan=assert(FF.Trading.Plan(op,live,FF.settings,GetMoney()))

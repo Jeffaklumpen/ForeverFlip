@@ -349,7 +349,6 @@ function Mail:AutoRecordSales()
         if not L:ReconcileAuction(c.p,c.a.id,r.net,0,r.qty) then return end
         local sale=c.p.sales[#c.p.sales]
         sale.manual=false; sale.source="mail"; sale.mailJournalID=r.id
-        sale.observedAt=sale.observedAt or math.min(time(),r.arrived)
         self:MarkUsed(r)
         r.reason="Recorded"
         count=count+1

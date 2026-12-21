@@ -472,13 +472,14 @@ function UI:ShowTradeTooltip(row)
     end
     local now=time()
     local day,hour,coverage=FF.Demand:Confirmed(r.id,r.category,FF.marketKey,now)
-    local ownDay,ownHour=FF.Ledger:ObservedSales(r.id,now)
-    local function confirmed(value,own)
-        return tostring(value or "-")..(own>0 and ("  |  You "..own) or "")
+    local scanDay,scanHour=M.ScanSales(FF.market,r.id,now)
+    local function confirmed(value,scanned)
+        if scanned==0 then return tostring(value or "-") end
+        return (value and (value.."  |  ") or "").."Scan "..scanned
     end
     if day and coverage<24 then day=day.." ("..coverage.."h)" end
-    f.confirmed:SetText(confirmed(day,ownDay))
-    f.confirmedHour:SetText(confirmed(hour,ownHour))
+    f.confirmed:SetText(confirmed(day,scanDay))
+    f.confirmedHour:SetText(confirmed(hour,scanHour))
     f.minute:SetText(d and rate(d.daily/1440) or "-")
     f.localSales:SetText(localQty and ("Possibly sold since prior scan: "..localQty) or "")
     if r.vendor then
@@ -751,7 +752,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.8.2-alpha",29,-810,260,14,C.muted)
+    text(f,"0.8.3-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:BuildProfit(f)
