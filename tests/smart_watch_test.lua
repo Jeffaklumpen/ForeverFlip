@@ -13,17 +13,17 @@ FF.DemandImport={schema=1,key=key,at=now,items={
     [5]={sold=80,hours=24,avg=180,nc=1},
 }}
 local d=D:Lookup(1,"Trade Goods",key,now)
-assert(D:QuantityLimit(d,{[100]=20,[200]=10},20,180,0)==20)
+assert(D:QuantityLimit(d,{[100]=20,[200]=10},20,180,0)==18)
 assert(D:QuantityLimit(d,{[100]=20,[180]=80},20,180,0)==10)
 assert(D:QuantityLimit(d,{[100]=20,[180]=240},20,180,0)==0)
-assert(D:QuantityLimit(d,{[100]=20,[200]=10},20,180,15)==5)
+assert(D:QuantityLimit(d,{[100]=20,[200]=10},20,180,15)==3)
 assert(D:QuantityLimit(nil,{},1,180,0)==3)
 assert(D:QuantityLimit(D:Lookup(2,"Trade Goods",key,now),{},1,180,0)==0)
 assert(D:QuantityLimit(D:Lookup(5,"Trade Goods",key,now),{},1,180,0)==8)
 local function bookFor(n,other)
     local book={}
     M.Add(book,1,"Cloth",n,100*n,1,"Trade Goods")
-    M.Add(book,1,"Cloth",other,200*other,1,"Trade Goods")
+    M.Add(book,1,"Cloth",other,220*other,1,"Trade Goods")
     return book
 end
 FF.market=M.NewMarket()
@@ -37,14 +37,14 @@ M.Record(FF.market,bookFor(200,100),now,"all")
 results,caution=M.Find(FF.market,settings,100000)
 assert(#results==1 and results[1].overLimit and results[1].flipScore<=39 and caution==1)
 -- A live price tier that is too big must not be partially bought.
-local plan,err,obs=T.Plan(op,{{qty=21,total=2100},{qty=50,total=10000}},settings,100000,180)
+local plan,err,obs=T.Plan(op,{{qty=21,total=2100},{qty=50,total=11000}},settings,100000,180)
 assert(plan and plan.overLimit and plan.qty==21 and obs.smartLimit==20 and not err)
 -- Smaller live supply can still be purchased profitably.
-plan=T.Plan(op,{{qty=8,total=800},{qty=50,total=10000}},settings,100000,180)
+plan=T.Plan(op,{{qty=8,total=800},{qty=50,total=11000}},settings,100000,180)
 assert(plan and plan.qty==8 and plan.net==568)
 -- A new cheaper complete tier can be taken when it leaves a genuinely
 -- profitable resale gap and the later full tier would exceed the cap.
-plan=T.Plan(op,{{qty=5,total=250},{qty=40,total=4000},{qty=50,total=10000}},settings,100000,180)
+plan=T.Plan(op,{{qty=5,total=250},{qty=40,total=4000},{qty=50,total=11000}},settings,100000,180)
 assert(plan and plan.qty==5 and plan.sell==99)
 -- Already-owned stock and pending requests count once, not again when listed.
 local lot=L:ConfirmedPurchase(offers,15,1500,"commodity")
@@ -54,10 +54,10 @@ assert(L:SyncOwned(true))
 assert(L:Exposure()[1]==15)
 local pending=L:Begin(offers,2,200,"commodity")
 assert(L:Exposure()[1]==17)
-plan=T.Plan(op,{{qty=4,total=400},{qty=50,total=10000}},settings,100000,180)
+plan=T.Plan(op,{{qty=4,total=400},{qty=50,total=11000}},settings,100000,180)
 assert(plan and plan.overLimit and plan.smartLimit==3 and plan.held==17)
 L:Fail(pending,false)
-plan=T.Plan(op,{{qty=4,total=400},{qty=50,total=10000}},settings,100000,180)
+plan=T.Plan(op,{{qty=4,total=400},{qty=50,total=11000}},settings,100000,180)
 assert(plan and not plan.overLimit and plan.qty==4 and plan.held==15 and plan.smartLimit==5)
 -- Fresh full scan shows competing auctions below owned price of 180c.
 local marketBook={}

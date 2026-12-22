@@ -327,7 +327,7 @@ local function shortReason(r)
         return "You may struggle to sell this many."
     end
     if d.age>43200 then return "The sales data is over 12 hours old." end
-    if d.last and time()-d.last>21600 then return "The last recorded sale was over six hours ago." end
+    if d.last and time()-d.age-d.last>=21600 then return "No sale in the final six hours of imported data." end
     if not d.avg then return "No recent sale price to compare against." end
     if t and t.components then
         local c=t.components
@@ -390,7 +390,7 @@ function UI:ShowScoreTooltip(row)
         f.factors:Show(); f.notice:Hide()
         local e=r.priceEvidence or {}
         local reasons={
-            string.format("%s/day  |  Buy %d  |  Held %d  |  Competing %d",FF.Demand.Rate(d.daily),r.units,r.held or 0,t.rivals),
+            string.format("%s/day  |  Buy %d  |  Held %d  |  Rivals %.1f",FF.Demand.Rate(d.daily),r.units,r.held or 0,t.rivals)..((t.scanBonus or 0)>0 and string.format("  |  Scan +%.2f",t.scanBonus) or ""),
             string.format("%.1f%% profit after fees using the lower sale price",t.buffer*100),
             t.priceFit<t.historical and (d.avg and "Target above recent sales" or "No average sale price")
                 or (e.spread and string.format("%.1f%% price range across %d scans",e.spread*100,e.count) or "Limited price history"),
@@ -454,7 +454,7 @@ function UI:ShowTradeTooltip(row)
     f.quantity:SetText(tostring(r.units).." units")
     f.summary:SetText(shortReason(r))
     f.footer:SetText(r.vendor and "Click to check live prices" or "Hold Shift: score details  |  Click: live prices")
-    f.buy:SetText(r.vendor and r.low~=r.buy and (money(r.low).." - "..money(r.buy)) or money(r.buy))
+    f.buy:SetText(r.low and r.low~=r.buy and (money(r.low).." - "..money(r.buy)) or money(r.buy))
     f.cost:SetText(money(r.cost))
     f.sell:SetText(money(r.sell))
     local d=r.demand or (r.vendor and FF.Demand:Lookup(r.id,r.category,FF.marketKey,time()))
@@ -743,7 +743,7 @@ function UI:Build()
         UI.page=math.min(UI.pages or 1,(UI.page or 1)+1);UI:Render()
     end)
     divider(f,16,-791,1328):SetColorTexture(.26,.30,.23,.75)
-    text(f,"0.8.7-alpha",29,-810,260,14,C.muted)
+    text(f,"0.9.0-alpha",29,-810,260,14,C.muted)
     self:BuildReview(discover)
     self:BuildLedger(f)
     self:BuildProfit(f)
@@ -928,7 +928,7 @@ function UI:Render()
             row.cells[2]:SetTextColor(unpack(r.overLimit and C.warning or C.text))
             row.reviewButton:SetText(r.overLimit and "Review" or "Buy")
             row.cells[3]:SetText(money(r.cost))
-            row.costEach:SetText(money(r.buy) .. (r.vendor and r.low~=r.buy and " max" or " each"))
+            row.costEach:SetText(money(r.buy) .. (r.low and r.low~=r.buy and " max" or " each"))
             row.cells[4]:SetText(money(r.sell))
             row.cells[5]:SetText("+" .. money(r.net))
             local score,label,tone=FF.Demand.ScorePresentation(r)
@@ -1208,12 +1208,28 @@ function UI:BuildProfit(parent)
     self.profitTotal=metric(pane,16,-14,392,"Net profit in period","-",C.green,"Profit")
     self.profitUnits=metric(pane,424,-14,342,"Units sold","0",C.text,"Tag")
     self.profitAll=metric(pane,782,-14,532,"All-time profit","-",C.goldBright,"Gold")
-    text(pane,"Cumulative profit",30,-126,350,23,C.goldBright,"LEFT",true)
+    self.profitPage=0
+    self.profitModes={}
+    for i,key in ipairs({"Daily","Cumulative"}) do
+        local mode=key
+        self.profitModes[mode]=button(pane,mode,17+(i-1)*147,-115,139,38,function()
+            UI.profitMode=mode
+            UI:RefreshProfit()
+        end)
+    end
+    self.profitMode="Daily"
+    self.older=button(pane,"< Older",345,-115,104,38,function()
+        UI.profitPage=UI.profitPage+1; UI:RefreshProfit()
+    end)
+    self.pageDates=text(pane,"",453,-125,302,15,C.muted,"CENTER")
+    self.newer=button(pane,"Newer >",760,-115,104,38,function()
+        UI.profitPage=UI.profitPage-1; UI:RefreshProfit()
+    end)
     self.periodButtons={}
     for i,n in ipairs({7,30,0}) do
         local days=n
         local b=button(pane,n==0 and "All time" or n.." days",936+(i-1)*127,-115,119,38,function()
-            UI.profitDays=days; UI:RefreshProfit()
+            UI.profitDays=days; UI.profitPage=0; UI:RefreshProfit()
         end)
         self.periodButtons[n]=b
     end
@@ -1244,8 +1260,29 @@ function UI:RefreshProfit()
     self.profitUnits:SetText(tostring(series.qty))
     self.profitAll:SetText(signedMoney(l:Stats().realized))
     for n,b in pairs(self.periodButtons) do b.ffSelected=n==days;refreshButton(b) end
-    self.profitHint:SetText("Recorded AH and vendor sales after purchase costs and lost fees. Hover over a point for details.")
-    local low,high=series.low,series.high
+    local daily=self.profitMode=="Daily"
+    for mode,b in pairs(self.profitModes) do b.ffSelected=mode==self.profitMode; refreshButton(b) end
+    self.profitHint:SetText((daily and "Daily net" or "Running net for the selected period")..
+        " after costs and lost fees. Local dates by ledger entry. Hover for details.")
+    -- Limit frame count without merging older days into multi-day bars.
+    local pages=math.ceil(#series/60)
+    self.profitPage=math.max(0,math.min(pages-1,self.profitPage))
+    local last=#series-self.profitPage*60
+    local first=math.max(1,last-59)
+    if pages>1 then
+        self.older:Show(); self.newer:Show()
+        if first>1 then self.older:Enable() else self.older:Disable() end
+        if last<#series then self.newer:Enable() else self.newer:Disable() end
+    else self.older:Hide(); self.newer:Hide() end
+    local function stamp(at) return date and date("%d %b %Y",at) or chartDate(at) end
+    self.pageDates:SetText(stamp(series[first].at).."  -  "..stamp(series[last].at))
+    local opening=first>1 and series[first-1].value or 0
+    local low,high=0,0
+    if not daily then low,high=math.min(0,opening),math.max(0,opening) end
+    for i=first,last do
+        local v=daily and series[i].change or series[i].value
+        low,high=math.min(low,v),math.max(high,v)
+    end
     if low==high then low,high=-1,1 end
     local function y(value) return -35-328*(high-value)/(high-low) end
     plot.zero:ClearAllPoints(); plot.zero:SetPoint("TOPLEFT",plot,"TOPLEFT",155,y(0))
@@ -1258,42 +1295,60 @@ function UI:RefreshProfit()
     for _,label in ipairs(plot.labels) do label:Hide() end
     if series.count==0 then plot.empty:Show(); return end
     plot.empty:Hide()
-    local n=#series-1
-    for i,point in ipairs(series) do
-        local x=155+1100*(i-1)/n
-        if i>1 then
-            local line=plot.lines[i-1] or plot:CreateLine(nil,"ARTWORK")
-            plot.lines[i-1]=line
-            line:SetThickness(3)
-            line:SetColorTexture(unpack(point.change<0 and C.risk or C.green))
-            line:SetStartPoint("TOPLEFT",plot,x-1100/n,y(series[i-1].value))
-            line:SetEndPoint("TOPLEFT",plot,x,y(point.value))
-            line:Show()
-        end
+    local n=last-first+1
+    local step=1100/n
+    local function center(i) return 155+step*(i-.5) end
+    local prevX,prevY=155,y(opening)
+    for i=1,n do
+        local point=series[first+i-1]
+        local x=center(i)
         local dot=plot.dots[i]
         if not dot then
-            dot=CreateFrame("Frame",nil,plot);dot:SetSize(16,16);dot:EnableMouse(true)
-            local mark=dot:CreateTexture(nil,"OVERLAY")
-            mark:SetSize(6,6);mark:SetPoint("CENTER");mark:SetColorTexture(unpack(C.goldBright))
+            dot=CreateFrame("Frame",nil,plot)
+            dot:EnableMouse(true)
+            dot.mark=dot:CreateTexture(nil,"OVERLAY")
             dot:SetScript("OnEnter",function(self)
                 GameTooltip:SetOwner(self,"ANCHOR_TOP"); GameTooltip:SetText(self.stamp)
-                GameTooltip:AddLine("Profit so far   "..signedMoney(self.point.value))
-                GameTooltip:AddLine("Change   "..signedMoney(self.point.change))
+                GameTooltip:AddLine("Daily net   "..signedMoney(self.day.change))
+                GameTooltip:AddLine("Units sold   "..self.day.qty)
+                if self.cumulative then GameTooltip:AddLine("Running net   "..signedMoney(self.day.value)) end
                 GameTooltip:Show()
             end)
             dot:SetScript("OnLeave",function() GameTooltip:Hide() end)
             plot.dots[i]=dot
         end
-        dot.point=point
-        dot.stamp=date and date("%d %b %Y  %H:%M",point.at) or chartDate(point.at)
-        dot:ClearAllPoints();dot:SetPoint("CENTER",plot,"TOPLEFT",x,y(point.value));dot:Show()
+        dot.day,dot.stamp,dot.cumulative=point,stamp(point.at),not daily
+        dot:ClearAllPoints()
+        dot:SetSize(step,328)
+        dot:SetPoint("TOP",plot,"TOPLEFT",x,-35)
+        local mark=dot.mark
+        mark:ClearAllPoints()
+        if daily then
+            local top=math.max(y(point.change),y(0))
+            mark:SetPoint("TOP",dot,"TOP",0,top+35)
+            mark:SetSize(math.min(78,step*.73),math.max(1,math.abs(y(point.change)-y(0))))
+            mark:SetColorTexture(unpack(point.change<0 and C.risk or C.green))
+            if point.change==0 then mark:Hide() else mark:Show() end
+        else
+            local line=plot.lines[i] or plot:CreateLine(nil,"ARTWORK")
+            plot.lines[i]=line
+            line:SetThickness(3)
+            line:SetColorTexture(unpack(point.change<0 and C.risk or C.green))
+            line:SetStartPoint("TOPLEFT",plot,prevX,prevY)
+            line:SetEndPoint("TOPLEFT",plot,x,y(point.value))
+            line:Show()
+            prevX,prevY=x,y(point.value)
+            mark:SetSize(6,6); mark:SetPoint("CENTER",dot,"TOP",0,y(point.value)+35)
+            mark:SetColorTexture(unpack(C.goldBright)); mark:Show()
+        end
+        dot:Show()
     end
-    local divisions=math.min(6,n)
+    local divisions=math.min(6,n-1)
     for i=0,divisions do
         local label=plot.labels[i+1]
-        local index=math.floor(n*i/divisions+.5)
-        label:ClearAllPoints();label:SetPoint("TOPLEFT",plot,"TOPLEFT",117+1100*index/n,-381)
-        label:SetText(chartDate(series[index+1].at));label:Show()
+        local index=1+math.floor((n-1)*i/math.max(1,divisions)+.5)
+        label:ClearAllPoints();label:SetPoint("TOP",plot,"TOPLEFT",center(index),-381)
+        label:SetText(chartDate(series[first+index-1].at));label:Show()
     end
 end
 

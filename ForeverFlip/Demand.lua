@@ -50,6 +50,22 @@ function D:PriceCeiling(id,category,key,now)
     if d and d.sold>0 and d.avg then return math.floor(d.avg),d end
     return nil,d
 end
+-- Count the full near-price stock, then taper to half at +10%
+-- and zero at +20%. Use the same burden for size and score.
+function D.Competition(levels,qty,sell)
+    local total=0
+    for price,n in pairs(levels or {}) do
+        local weight=1
+        if price*100>sell*110 then
+            weight=math.max(0,(120*sell-100*price)/(20*sell))
+        elseif price*100>sell*105 then
+            weight=(115*sell-100*price)/(10*sell)
+        end
+        total=total+n*weight
+    end
+    return math.max(0,total-qty)
+end
+
 -- Conservative position sizing. Demand is estimated market-wide turnover,
 -- not the share we are guaranteed to sell. Buy at most a fraction of a
 -- day's estimated sales, reduced by competing supply and tracked stock.
@@ -61,11 +77,7 @@ function D:QuantityLimit(d,levels,qty,sell,held)
         return limit,"No recent sales data; small test purchase only.",3
     end
     if d.daily<=0 then return 0,"No recent sales detected.",0 end
-    local competing=0
-    for price,n in pairs(levels or {}) do
-        if price<=sell*1.05 then competing=competing+n end
-    end
-    competing=math.max(0,competing-qty)
+    local competing=D.Competition(levels,qty,sell)
     local crowd=competing/d.daily
     if crowd>=3 then return 0,"Too much competing stock for recent demand.",0 end
     local share=.25
@@ -103,17 +115,14 @@ function D:SafetyScore(op,item,d,now)
     local typicalSell=math.min(op.sell,average or op.sell)
     local netEach=typicalSell-math.ceil(typicalSell*M.AH_FEE_PCT/100)
     local buffer=(netEach-costEach)/math.max(1,costEach)
-    local nearby=0
-    for price,n in pairs(item.levels or {}) do
-        if price<=op.sell*1.05 then nearby=nearby+n end
-    end
-    -- Count tracked stock, then add a quarter of remaining near-price
-    -- supply as an illustrative competition burden (not a sale forecast).
     local held=math.max(0,op.held or 0)
-    local rivals=math.max(0,nearby-qty)
+    local rivals=D.Competition(item.levels,qty,op.sell)
     local marketUnits=qty+held+rivals*.25
     local days=marketUnits/d.daily
-    local liquidity=1/(1+days)
+    local baseDemand=40/(1+days)
+    -- Likely partial fills supplement, but never replace, imported demand.
+    local bonus=math.min(40-baseDemand,5*clamp((op.scanSales or 0)/qty))
+    local liquidity=(baseDemand+bonus)/40
     local cushion=clamp(buffer/.18)
     -- Historical price stability is blended toward neutral when local
     -- observations are sparse. Price fit never awards separate points:
@@ -139,8 +148,8 @@ function D:SafetyScore(op,item,d,now)
     local components={
         component("1. Demand & competition",40,liquidity,
             "How much stock must move compared with daily market sales?",
-            string.format("%g buy + %g held + 25%% of %g rival units = %.2f units. %.2f sold/day. Rivals: remaining stock at up to 105%% of sell price.",qty,held,rivals,marketUnits,d.daily),
-            string.format("40 / (1 + %.4f days of market sales) = %.2f points",days,40*liquidity)),
+            string.format("%g buy + %g held + 25%% of %.2f weighted rival units = %.2f units. %.2f sold/day. Rival weight fades from +5%% to +20%%.",qty,held,rivals,marketUnits,d.daily),
+            string.format("40 / (1 + %.4f days) + %.2f scan bonus = %.2f points",days,bonus,40*liquidity)),
         component("2. Profit margin",25,cushion,
             "Can the price fall without losing money? Uses profit after the 5% AH fee.",
             string.format("Each: cost %s; conservative sell %s; after fee %s. Net profit / cost = %.2f%% (18%% earns full points).",money(costEach),money(typicalSell),money(netEach),buffer*100),
@@ -158,7 +167,7 @@ function D:SafetyScore(op,item,d,now)
     local raw=0
     for _,part in ipairs(components) do raw=raw+part.points end
     local score=math.floor(raw+.5)
-    local trace={kind="scored",raw=raw,base=score,final=score,caps={},components=components,days=days,rivals=rivals,buffer=buffer,priceFit=priceFit,historical=historical}
+    local trace={kind="scored",raw=raw,base=score,final=score,caps={},components=components,days=days,scanBonus=bonus,rivals=rivals,buffer=buffer,priceFit=priceFit,historical=historical}
     local cap,reason=100,nil
     local function limit(n,why)
         applyCap(trace,n,why)
@@ -173,6 +182,15 @@ function D:SafetyScore(op,item,d,now)
     elseif confirmed<.10 then limit(74,"Under 10% of sales confirmed.")
     elseif confirmed<.25 then limit(79,"Under 25% of sales confirmed.")
     elseif confirmed<.50 then limit(89,"Under 50% of sales confirmed.") end
+    -- Only count inactivity observable at import time. Import staleness
+    -- already has its own independent penalty above.
+    if d.last then
+        local hours=(now-d.age-d.last)/3600
+        if hours>12 then limit(39,"No sale in last 12h of data.")
+        elseif hours>=6 then limit(59,"No sale in last 6h of data.")
+        elseif hours>=4 then limit(79,"No sale in last 4h of data.")
+        elseif hours>=2 then limit(89,"No sale in last 2h of data.") end
+    end
     -- Apply spread ceilings only once the history factor has full confidence.
     -- Allow for subtraction noise in highest / lowest - 1.
     if localEvidence==1 then
@@ -223,7 +241,7 @@ function D:Enrich(op,item,key,now)
     op.flipScore,op.scoreReason,op.scoreBreakdown=self:SafetyScore(op,item,d,now)
     d.marketHours=op.scoreBreakdown.days*24
     d.priceRisk=d.avg and op.sell>d.avg*1.25 or false
-    d.uncertain=d.nc or not d.sure or d.sure<math.max(3,d.sold*.25) or d.age>43200 or (d.last and now-d.last>21600)
+    d.uncertain=d.nc or not d.sure or d.sure<math.max(3,d.sold*.25) or d.age>43200 or (d.last and now-d.age-d.last>=21600)
     d.label=d.priceRisk and "Price risk" or (d.marketHours<=6 and "Fast" or (d.marketHours<=24 and "Medium" or "Slow"))
     if op.overLimit then
         -- Never let an oversized speculative purchase rank with the

@@ -452,14 +452,25 @@ function M.Record(market, book, now, scope)
 end
 
 function M.Reference(history, now)
-    local values = {}
+    local values,recent,older = {},{},{}
+    local first,last
     for _, row in ipairs(history or {}) do
         -- Exclude current snapshot from the historical reference.
         if row.low and row.at < now and row.at >= now - M.MAX_AGE then
             values[#values + 1] = row.low
+            first,last=math.min(first or row.at,row.at),math.max(last or row.at,row.at)
+            local bucket=row.at>=now-86400 and recent or older
+            bucket[#bucket+1]=row.low
         end
     end
-    return M.Median(values), #values
+    local median=M.Median(values)
+    local trusted=#values>=3 and last-first>=7200
+    -- A falling market can lower the ceiling, never raise it.
+    if trusted and #recent>=3 and #older>=3 then
+        local current=M.Median(recent)
+        if current<M.Median(older) then median=math.min(median,current) end
+    end
+    return median,#values,trusted
 end
 
 -- Local asks are supporting evidence, not completed sales. Require a
@@ -568,11 +579,6 @@ function M.VendorOffer(id,item,prices,cap,minimum,at,latest,background)
         cost=cost,net=net,roi=100*net/cost,observedAt=item.observedAt or at}
 end
 
--- Buy the entire cheapest tier; never pretend a single stack removes a bigger wall.
--- Reference price is capped at the next visible price less 1 copper, and by
--- historical median of previous cheapest prices when 3+ samples exist.
--- Before then, reject unusually large gaps (> 2x estimated sale price relative
--- to buy price) and thin comparison tiers instead of presenting outliers as bargains.
 local function fits(settings,n)
     return (settings.maxQuantity or 0)==0 or n<=settings.maxQuantity
 end
@@ -594,6 +600,7 @@ function M.LiveResult(entry,settings,money,plan,checked)
     r.low,r.observedAt,r.supply=M.Prices(item)[1],entry.at,M.Total(item)
     r.smartLimit,r.smartReason,r.overLimit,r.held,r.position=plan.smartLimit,plan.smartReason,plan.overLimit,plan.held,plan.position
     if not r.vendor then
+        r.scanSales=M.ScanSales(FF.market,r.id,time())
         if FF.Demand then FF.Demand:Enrich(r,item,FF.marketKey,time()) end
         if (settings.minSold or 0)>(r.soldPerDay or 0) then return end
     end
@@ -623,56 +630,50 @@ function M.Find(market, settings, money, background,live)
         elseif vendor then
             if fits(settings,vendor.units) then results[#results+1]=vendor end
         elseif #prices >= 2 then
-            local low, nextPrice = prices[1], prices[2]
-            local qty = item.levels[low]
-            local cost = qty * low
-            local history = market.history[id]
-            local ref, samples = M.Reference(history, latest.at)
-            local target = nextPrice - 1
-            local historyBased = ref and samples >= 3
-            if historyBased then target = math.min(target, ref) end
-            local askTarget=target
-            local saleCeiling,demand
+            local history=market.history[id]
+            local ref,samples,trusted=M.Reference(history,latest.at)
+            local ceiling,demand
             if FF.Demand and FF.Demand.PriceCeiling then
-                saleCeiling,demand=FF.Demand:PriceCeiling(id,category,FF.marketKey,now)
-                if saleCeiling then target=math.min(target,saleCeiling) end
+                ceiling,demand=FF.Demand:PriceCeiling(id,category,FF.marketKey,now)
             end
-            local support = item.levels[nextPrice] or 0
-            local plausible = historyBased or
-                (target <= low * 2 and support >= math.max(2, math.ceil(qty * 0.25)))
-            -- Round the fee upwards per item, conservatively.
-            local netUnit = target - math.ceil(target * fee / 100) - low
-            local net = netUnit * qty
-            local roi = 100 * net / cost
-            local limit,reason,position
             local held=exposure[id] or 0
-            if smart then limit,reason,position=FF.Demand:QuantityLimit(demand,item.levels,qty,target,held) end
-            local eligible=plausible and cost<=cap and net>0 and net>=(settings.minProfit or 1000)
-            -- The demand-derived size is advice, not a second hidden
-            -- budget. Keep priced opportunities visible and flag them.
-            local overLimit=limit~=nil and qty>limit
-            if eligible and fits(settings,qty) then
-                local hourly, daily, intervals, seconds = M.Activity(history, latest.at)
-                local result = {
-                    id = id, name = M.DisplayName(item.name, id), icon = item.icon,
-                    category = category, quality = item.quality, units = qty, buy = low,
-                    nextPrice = nextPrice, sell = target, cost = cost, net = net,
-                    roi = roi, ref = ref, samples = samples, historyBased = not not historyBased,
-                    support = support,
-                    askTarget=askTarget, saleCeiling=saleCeiling, saleCapped=target<askTarget,
-                    smartLimit=limit,smartReason=reason,overLimit=overLimit,held=held,position=position,
-                    observedAt=item.observedAt or latest.at,
-                    priceEvidence=M.PriceEvidence(history,latest.at),
-                    supply = M.Total(item), hourly = hourly, daily = daily,
-                    intervals = intervals, seconds = seconds,
-                }
-                if FF.Demand then
-                    FF.Demand:Enrich(result, item, FF.marketKey, now)
+            local qty,cost,best=0,0,nil
+            -- Only complete prefixes can clear a price gap. The next unsold
+            -- tier is always the comparison, never part of the purchase.
+            for i=1,math.min(5,#prices-1) do
+                local unit,nextPrice=prices[i],prices[i+1]
+                qty=qty+item.levels[unit]
+                cost=cost+unit*item.levels[unit]
+                if cost>cap or not fits(settings,qty) then break end
+                local ask=math.min(nextPrice-1,trusted and ref or math.huge)
+                local sell=math.min(ask,ceiling or math.huge)
+                local support=item.levels[nextPrice]
+                local plausible=trusted or (sell<=prices[1]*2 and support>=math.max(2,math.ceil(qty*.25)))
+                local proceeds=sell-math.ceil(sell*fee/100)
+                local net=proceeds*qty-cost
+                if plausible and proceeds>unit and net>=(settings.minProfit or 1000) then
+                    local limit,reason,position
+                    if smart then limit,reason,position=FF.Demand:QuantityLimit(demand,item.levels,qty,sell,held) end
+                    local over=limit~=nil and qty>limit
+                    if not best or (best.overLimit and not over) or (best.overLimit==over and net>best.net) then
+                        best={id=id,name=M.DisplayName(item.name,id),icon=item.icon,category=category,
+                            quality=item.quality,units=qty,low=prices[1],buy=unit,nextPrice=nextPrice,
+                            sell=sell,cost=cost,net=net,roi=100*net/cost,ref=ref,samples=samples,
+                            historyBased=trusted,support=support,askTarget=ask,saleCeiling=ceiling,
+                            saleCapped=sell<ask,smartLimit=limit,smartReason=reason,overLimit=over,
+                            held=held,position=position,observedAt=item.observedAt or latest.at}
+                    end
                 end
-                local minSold = settings.minSold or 0
-                if minSold <= 0 or (result.soldPerDay and result.soldPerDay >= minSold) then
-                    results[#results + 1] = result
-                    if overLimit then caution=caution+1 end
+            end
+            if best then
+                best.hourly,best.daily,best.intervals,best.seconds=M.Activity(history,latest.at)
+                best.priceEvidence=M.PriceEvidence(history,latest.at)
+                best.supply=M.Total(item)
+                best.scanSales=M.ScanSales(market,id,now)
+                if FF.Demand then FF.Demand:Enrich(best,item,FF.marketKey,now) end
+                if (best.soldPerDay or 0)>=(settings.minSold or 0) then
+                    results[#results+1]=best
+                    if best.overLimit then caution=caution+1 end
                 end
             end
         end

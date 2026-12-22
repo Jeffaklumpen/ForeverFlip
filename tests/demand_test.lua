@@ -35,7 +35,7 @@ local results=M.Find(m,s,100000)
 assert(#results==4)
 M.Sort(results,"soldPerDay",false)
 assert(results[1].id==1 and results[1].soldPerDay==90)
-assert(results[1].demand.marketHours==10/90*24 and results[1].demand.label=="Fast")
+assert(math.abs(results[1].demand.marketHours-(10+30*4/9*.25)/90*24)<1e-8 and results[1].demand.label=="Fast")
 -- Changing available gold does not alter a score if the same purchase fits.
 local smallerWallet=M.Find(m,s,1000)
 local sameFlip=false

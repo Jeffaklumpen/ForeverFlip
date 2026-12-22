@@ -82,7 +82,7 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
     local selected,best,bestRisk={},nil,nil
     local stopped
     for i,unit in ipairs(prices) do
-        if unit>op.buy then break end
+        if unit>op.buy or i>5 then break end
         local t=tiers[unit]
         if t.own>0 then stopped="Your own stock is at the buy price."; break end
         if cost+t.cost>budget then
@@ -91,6 +91,10 @@ function T.Plan(op,rows,settings,funds,saleCeiling)
         end
         qty,cost=qty+t.qty,cost+t.cost
         for _,stack in ipairs(t.stacks) do selected[#selected+1]=stack end
+        if (settings.maxQuantity or 0)>0 and qty>settings.maxQuantity then
+            stopped="Live quantity exceeds your Max quantity filter."
+            break
+        end
         local nextPrice=prices[i+1]
         if nextPrice then
             -- Every unbought auction, including our own, sets an upper bound
@@ -1019,24 +1023,39 @@ function L:ProfitSeries(now,days)
             first=math.min(first,at)
         end
     end
-    local span=days and days*86400 or math.max(86400,now-first)
-    local start=now-span
-    local n=days or math.min(60,math.max(1,math.ceil(span/86400)))
-    local series={total=0,qty=0,count=0,low=0,high=0}
-    for i=0,n do series[i+1]={at=math.floor(start+i*span/n),change=0,value=0} end
+    -- Walk local calendar dates via noon so a DST change never duplicates
+    -- or skips a day. The fallback is for headless tests without WoW date.
+    local function day(at)
+        if not date then return math.floor(at/86400)*86400 end
+        local t=date("*t",at)
+        t.hour,t.min,t.sec,t.isdst=12,0,0,nil
+        return time(t)
+    end
+    local totals={}
     for _,e in ipairs(events) do
-        if e.at>=start and e.at<=now then
-            local index=math.max(1,math.min(n,math.ceil((e.at-start)*n/span)))+1
-            series[index].change=series[index].change+e.net
-            series.qty=series.qty+e.qty
-            series.count=series.count+1
+        if e.at<=now then
+            local key=day(e.at)
+            local point=totals[key] or {at=key,change=0,qty=0,count=0}
+            totals[key]=point
+            point.change=point.change+e.net
+            point.qty=point.qty+e.qty
+            point.count=point.count+1
         end
     end
-    for _,point in ipairs(series) do
+    local series={total=0,qty=0,count=0}
+    local keys,at,oldest={},day(now),day(first)
+    repeat
+        keys[#keys+1]=at
+        at=day(at-86400)
+    until (days and #keys>=days) or (not days and at<oldest)
+    for i=#keys,1,-1 do
+        local key=keys[i]
+        local point=totals[key] or {at=key,change=0,qty=0,count=0}
         series.total=series.total+point.change
+        series.qty=series.qty+point.qty
+        series.count=series.count+point.count
         point.value=series.total
-        series.low=math.min(series.low,point.value)
-        series.high=math.max(series.high,point.value)
+        series[#series+1]=point
     end
     return series
 end

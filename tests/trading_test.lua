@@ -244,7 +244,7 @@ assert(not B.active and #L:DB().lots==0)
 -- A initially recommended Buy that becomes risky during the second search
 -- cannot select the risky quantity without explicit review.
 FF.DemandImport.items[1].sold=20;FF.DemandImport.items[1].sure=15
-liveQty=4
+nextPrice=220;liveQty=4
 assert(B:Start(op,true));event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick();tick()
 assert(B.active.phase=="nativeSearch" and not B.active.riskApproval)
 liveQty=6;event("COMMODITY_SEARCH_RESULTS_UPDATED",1);tick()

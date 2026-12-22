@@ -87,12 +87,15 @@ equal(samples, 2)
 equal(seconds, 1800)
 -- Once previous observations are sufficient the reference caps the target.
 M.Record(m, book(50, 10, 201, 60), 102700)
+equal(#M.Find(m,settings,100000),0) -- three closely spaced scans cannot validate a large gap
+M.Record(m,book(50,10,201,60),107201)
+M.Record(m,book(50,10,201,60),108101)
 result = M.Find(m, settings, 100000)[1]
 equal(result.sell, 100)
-equal(result.samples, 3)
+equal(result.samples, 5)
 equal(result.net, 450)
 -- Long offline gaps are not included in activity.
-M.Record(m, book(50, 5, 201, 60), 113500)
+M.Record(m, book(50, 5, 201, 60), 123500)
 equal(m.history[1][#m.history[1]].seconds, nil)
 equal(M.Removed(book(10, 5, 20, 10)[1], book(10, 3, 20, 15)[1]), 2)
 equal(M.Median({ 20, 10, 30, 40 }), 25)
